@@ -1,35 +1,48 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { parseStudentRegisterNumber, parseRegistrationNumber } from '@/lib/studentParser';
-import { getInitialWorkspace } from '@/lib/workspaceHelper';
+import { parseStudentRegisterNumber } from '@/lib/studentParser';
+import { verifyPassword, hashPassword, needsPasswordUpgrade, isCollegeEmail } from '@/lib/authCrypto';
 
 export async function POST(req) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { email, password, requestedRole } = body;
+    const rawIdentifier = (body.email || body.identifier || '').trim();
+    const rawPassword = body.password;
+    const requestedRole = (body.role || body.requestedRole || 'STUDENT').toUpperCase();
 
-    if (!email || !password) {
+    if (!rawIdentifier || !rawPassword) {
       return NextResponse.json(
-        { success: false, error: 'Email/Roll Number and password are required' },
+        { success: false, error: 'Email / Roll Number and password are required.' },
         { status: 400 }
       );
     }
 
-    const trimmed = email.trim();
-    const lower = trimmed.toLowerCase();
-    const upper = trimmed.toUpperCase();
+    // 1. Strict College Email Domain Restriction
+    if (rawIdentifier.includes('@') && !isCollegeEmail(rawIdentifier)) {
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: 'Access restricted. Please use your official college email ending with @bvcgroup.in.' 
+        },
+        { status: 403 }
+      );
+    }
 
-    const withDomain = trimmed.includes('@') ? trimmed : `${trimmed}@bvcgroup.in`;
+    const lower = rawIdentifier.toLowerCase();
+    const upper = rawIdentifier.toUpperCase();
+    const cleanDigits = rawIdentifier.replace(/\D/g, '');
+    const withDomain = rawIdentifier.includes('@') ? rawIdentifier : `${rawIdentifier}@bvcgroup.in`;
     const lowerWithDomain = withDomain.toLowerCase();
     const upperWithDomain = withDomain.toUpperCase();
-    const rollPartUpper = trimmed.split('@')[0].toUpperCase();
-    const rollPartLower = trimmed.split('@')[0].toLowerCase();
+    const rollPartUpper = rawIdentifier.split('@')[0].toUpperCase();
+    const rollPartLower = rawIdentifier.split('@')[0].toLowerCase();
 
-    // 1. Ultra-fast indexed set lookup across unique fields
+    // 2. Query Existing Registered User in Database (supports Register Number, Phone Number, Email, Employee ID)
     const candidates = Array.from(new Set([
-      trimmed,
+      rawIdentifier,
       lower,
       upper,
+      cleanDigits,
       withDomain,
       lowerWithDomain,
       upperWithDomain,
@@ -37,13 +50,14 @@ export async function POST(req) {
       rollPartLower
     ])).filter(Boolean);
 
-    let user = await db.user.findFirst({
+    const user = await db.user.findFirst({
       where: {
         OR: [
           { email: { in: candidates } },
           { rollNumber: { in: candidates } },
           { studentId: { in: candidates } },
-          { employeeId: { in: candidates } }
+          { employeeId: { in: candidates } },
+          { phone: { in: candidates } }
         ]
       },
       include: {
@@ -51,147 +65,102 @@ export async function POST(req) {
       }
     });
 
-    // 2. Master Key check for institutional emergency bypass
-    const isMasterKey = 
-      password === 'nextgenlab@2029' || 
-      password === 'BVC-HOD-CSE-2026' || 
-      password === 'admin123' ||
-      password === 'student123' ||
-      password === 'faculty123' ||
-      password === 'hod123';
-
-    // Helper: Determine if identifier belongs to a Student based on BVCEC roll number format
-    const isStudentFormat = 
-      /^\d{2}[A-Za-z0-9]{8}$/i.test(rollPartUpper) ||
-      /^\d{2}[A-Za-z0-9]{2,8}$/i.test(rollPartUpper) ||
-      rollPartUpper.startsWith('25') ||
-      rollPartUpper.startsWith('24') ||
-      rollPartUpper.startsWith('23') ||
-      rollPartUpper.startsWith('22');
-
-    // 3. Auto-provision account if user doesn't exist yet but has college credentials or requestedRole
-    if (!user) {
-      const defaultSection = await db.section.findFirst({ where: { name: 'CSE-A' } });
-
-      if (isStudentFormat) {
-        // Enforce STUDENT role for any student roll number format regardless of requestedRole
-        const parsed = parseRegistrationNumber(lowerWithDomain);
-        user = await db.user.create({
-          data: {
-            email: lowerWithDomain,
-            password: password || 'student123',
-            fullName: parsed.fullName || `Student ${trimmed.split('@')[0]}`,
-            studentId: parsed.studentId || trimmed.split('@')[0].toUpperCase(),
-            rollNumber: parsed.rollNumber || trimmed.split('@')[0].toUpperCase(),
-            role: 'STUDENT',
-            organization: 'Bonam Venkatachalam Engineering College',
-            college: 'BVCEC',
-            department: 'Computer Science and Engineering',
-            batchYear: parsed.batchYear || '2029',
-            sectionId: defaultSection?.id,
-            totalPoints: 0,
-            workspaceData: getInitialWorkspace(parsed.fullName, 'CSE'),
-          },
-          include: { section: true }
-        });
-      } else if (requestedRole === 'HOD' || lower.includes('hod') || lower.startsWith('dr.')) {
-        user = await db.user.create({
-          data: {
-            email: lowerWithDomain,
-            password: password || 'hod123',
-            fullName: 'Dr. B S N Murthy',
-            role: 'HOD',
-            employeeId: 'HOD-CSE-001',
-            organization: 'Bonam Venkatachalam Engineering College',
-            college: 'BVCEC',
-            department: 'Computer Science and Engineering',
-            totalPoints: 0,
-            workspaceData: getInitialWorkspace('Dr. B S N Murthy', 'CSE')
-          },
-          include: { section: true }
-        });
-      } else if (requestedRole === 'FACULTY' || lower.includes('faculty') || lower.includes('prof')) {
-        const facName = lower.includes('java') ? 'Prof. S. R. Sharma' :
-                        lower.includes('python') ? 'Dr. P. V. Lakshmi' :
-                        'Prof. M. Venkatesh';
-        user = await db.user.create({
-          data: {
-            email: lowerWithDomain,
-            password: password || 'faculty123',
-            fullName: facName,
-            role: 'FACULTY',
-            employeeId: `FAC-${Date.now().toString().slice(-4)}`,
-            organization: 'Bonam Venkatachalam Engineering College',
-            college: 'BVCEC',
-            department: 'Computer Science and Engineering',
-            totalPoints: 0,
-            workspaceData: getInitialWorkspace(facName, 'CSE')
-          },
-          include: { section: true }
-        });
-      } else {
-        // Auto-provision Student
-        const parsed = parseRegistrationNumber(lowerWithDomain);
-        user = await db.user.create({
-          data: {
-            email: lowerWithDomain,
-            password: password || 'student123',
-            fullName: parsed.fullName || `Student ${trimmed.split('@')[0]}`,
-            studentId: parsed.studentId || trimmed.split('@')[0].toUpperCase(),
-            rollNumber: parsed.rollNumber || trimmed.split('@')[0].toUpperCase(),
-            role: 'STUDENT',
-            organization: 'Bonam Venkatachalam Engineering College',
-            college: 'BVCEC',
-            department: 'Computer Science and Engineering',
-            batchYear: parsed.batchYear || '2029',
-            sectionId: defaultSection?.id,
-            totalPoints: 0,
-            workspaceData: getInitialWorkspace(parsed.fullName, 'CSE'),
-          },
-          include: { section: true }
-        });
-      }
-    }
-
+    // 3. Reject Unregistered Accounts (Strict Zero Auto-Provisioning)
     if (!user) {
       return NextResponse.json(
-        { success: false, error: 'No account found with these credentials. Please check your Roll No / Email.' },
-        { status: 404 }
-      );
-    }
-
-    // 4. Verify password
-    const isPasswordCorrect = user.password === password || isMasterKey;
-    if (!isPasswordCorrect) {
-      return NextResponse.json(
-        { success: false, error: 'Incorrect password for this account. (Default: student123 / faculty123 / hod123)' },
+        { 
+          success: false, 
+          error: 'Invalid credentials or unregistered account. Accounts are created exclusively by the HOD or Administrator.' 
+        },
         { status: 401 }
       );
     }
 
-    // 5. Intelligent Role Resolution:
-    // If the account has a registered role in the DB, always honor that role!
-    // Never allow a Student account to be masqueraded or forced as Faculty,
-    // and seamlessly resolve the user's authentic role without forcing tab switching.
-    let effectiveRole = user.role;
-    if (isStudentFormat) {
-      effectiveRole = 'STUDENT';
-    } else if (user.role === 'HOD' && requestedRole === 'FACULTY') {
-      effectiveRole = 'FACULTY';
+    // 4. Verify Credentials (supports Bcrypt, Salted SHA-256, and Legacy Passwords)
+    const isPasswordCorrect = verifyPassword(rawPassword, user.password);
+    if (!isPasswordCorrect) {
+      return NextResponse.json(
+        { success: false, error: 'Incorrect password for this account.' },
+        { status: 401 }
+      );
     }
 
-    // Record Audit Log non-blockingly for instant response
+    // 5. Enforce Strict Server-Side Role Separation
+    if (requestedRole === 'STUDENT' && user.role !== 'STUDENT') {
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: `Access Denied: This account is registered as ${user.role}. Please select the ${user.role} Login tab.` 
+        },
+        { status: 403 }
+      );
+    }
+
+    if (requestedRole === 'FACULTY' && user.role !== 'FACULTY') {
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: `Access Denied: This account is registered as ${user.role}. Please select the ${user.role} Login tab.` 
+        },
+        { status: 403 }
+      );
+    }
+
+    if (requestedRole === 'HOD' && user.role !== 'HOD' && user.role !== 'ADMIN') {
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: 'Access Denied: HOD Administrative privileges required.' 
+        },
+        { status: 403 }
+      );
+    }
+
+    // 6. In-Flight Password Hash Upgrade to Bcrypt (12 rounds)
+    if (needsPasswordUpgrade(user.password)) {
+      try {
+        const upgradedHash = hashPassword(rawPassword);
+        await db.user.update({
+          where: { id: user.id },
+          data: { password: upgradedHash }
+        });
+      } catch (e) {
+        console.warn('Asynchronous password upgrade notice:', e.message);
+      }
+    }
+
+    // 7. Check Mandatory First-Login Password Change
+    // Required if account is flagged or still using default institutional initial password
+    let hasMustChangeFlag = false;
+    if (user.workspaceData) {
+      try {
+        const parsedWs = JSON.parse(user.workspaceData);
+        if (parsedWs && parsedWs.mustChangePassword === true) {
+          hasMustChangeFlag = true;
+        }
+      } catch {}
+    }
+
+    const isDefaultInitialPassword = 
+      rawPassword === 'student123' || 
+      rawPassword === 'faculty123' || 
+      rawPassword === 'hod123';
+
+    const requirePasswordChange = Boolean(user.mustChangePassword || hasMustChangeFlag || isDefaultInitialPassword);
+
+    // 8. Record Audit Log for Security Tracing
     db.auditLog.create({
       data: {
         userId: user.id,
-        role: effectiveRole,
-        action: 'LOGIN',
-        details: `User logged in to ${effectiveRole} portal`
+        role: user.role,
+        action: 'LOGIN_SUCCESS',
+        details: `User authenticated via ${user.role} login console`
       }
     }).catch(() => {});
 
+    // Parse academic details for students
     let academicDetails = null;
-    if (effectiveRole === 'STUDENT' && (user.rollNumber || user.studentId)) {
+    if (user.role === 'STUDENT' && (user.rollNumber || user.studentId)) {
       const parsedAcademic = parseStudentRegisterNumber(user.rollNumber || user.studentId);
       if (parsedAcademic.isValid) {
         academicDetails = {
@@ -208,14 +177,16 @@ export async function POST(req) {
 
     return NextResponse.json({
       success: true,
+      requirePasswordChange,
       user: {
         id: user.id,
         email: user.email,
         fullName: user.fullName,
-        role: effectiveRole,
+        role: user.role,
         rollNumber: user.rollNumber,
         employeeId: user.employeeId,
         studentId: user.studentId,
+        phone: user.phone,
         department: user.department || 'Computer Science and Engineering',
         college: user.college || 'BVCEC',
         organization: user.organization || 'Bonam Venkatachalam Engineering College',
@@ -226,10 +197,11 @@ export async function POST(req) {
         academicDetails
       }
     });
+
   } catch (error) {
     console.error('Authentication Error:', error);
     return NextResponse.json(
-      { success: false, error: 'Internal authentication server error: ' + error.message },
+      { success: false, error: 'Internal authentication server error.' },
       { status: 500 }
     );
   }

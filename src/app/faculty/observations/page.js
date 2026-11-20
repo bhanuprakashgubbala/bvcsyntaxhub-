@@ -24,7 +24,8 @@ import {
   BookOpen,
   User,
   ShieldCheck,
-  ChevronRight
+  ChevronRight,
+  Bot
 } from 'lucide-react';
 
 export default function FacultyObservationsPage() {
@@ -40,33 +41,53 @@ export default function FacultyObservationsPage() {
   const [activeTab, setActiveTab] = useState('document'); // 'document' | 'aiReport' | 'history'
   const [evalMarks, setEvalMarks] = useState('');
   const [evalFeedback, setEvalFeedback] = useState('');
-  // Granular Manual Rubric Marks Breakdown
-  const [rubricAim, setRubricAim] = useState('2');
-  const [rubricAlgo, setRubricAlgo] = useState('3');
-  const [rubricComp, setRubricComp] = useState('2');
-  const [rubricExec, setRubricExec] = useState('3');
+
+  // Dynamic Institutional 4-Category Rubric State
+  const [rubricConfig, setRubricConfig] = useState({
+    totalMarks: 40,
+    categories: [
+      { id: 'cat_logic', key: 'logic', name: 'Algorithm / Logic', maxMarks: 10 },
+      { id: 'cat_execution', key: 'execution', name: 'Program Execution', maxMarks: 10 },
+      { id: 'cat_output', key: 'output', name: 'Output / Accuracy', maxMarks: 10 },
+      { id: 'cat_quality', key: 'quality', name: 'Code Quality', maxMarks: 10 }
+    ]
+  });
+  const [rubricScores, setRubricScores] = useState({
+    cat_logic: 10,
+    cat_execution: 10,
+    cat_output: 10,
+    cat_quality: 10
+  });
+
   const [submittingEval, setSubmittingEval] = useState(false);
   const [message, setMessage] = useState(null);
   const [viewCodeSnapshot, setViewCodeSnapshot] = useState(false);
 
-  const updateRubricTotal = (aim, algo, comp, exec) => {
-    const a = parseFloat(aim) || 0;
-    const b = parseFloat(algo) || 0;
-    const c = parseFloat(comp) || 0;
-    const d = parseFloat(exec) || 0;
-    const total = Math.min(10, Math.max(0, Math.round((a + b + c + d) * 10) / 10));
-    setEvalMarks(String(total));
+  const updateRubricScore = (catId, val) => {
+    const nextScores = { ...rubricScores, [catId]: parseFloat(val) || 0 };
+    setRubricScores(nextScores);
+    const sum = Object.values(nextScores).reduce((a, b) => a + b, 0);
+    setEvalMarks(String(Math.round(sum * 10) / 10));
   };
 
   const loadObservations = async () => {
     try {
       setLoading(true);
       const facultyId = localStorage.getItem('bvcec-user-id') || '';
-      const res = await fetch(`/api/faculty/observations?facultyId=${facultyId}`);
-      const json = await res.json();
+      const [obsRes, rubricRes] = await Promise.all([
+        fetch(`/api/faculty/observations?facultyId=${facultyId}`),
+        fetch('/api/faculty/rubric').catch(() => null)
+      ]);
+      const json = await obsRes.json();
       if (json.success) {
         setObservations(json.observations || []);
         if (json.stats) setStats(json.stats);
+      }
+      if (rubricRes) {
+        const rJson = await rubricRes.json().catch(() => ({}));
+        if (rJson.success && rJson.rubric?.categories) {
+          setRubricConfig(rJson.rubric);
+        }
       }
     } catch (err) {
       console.error('Error fetching observations:', err);
@@ -89,36 +110,25 @@ export default function FacultyObservationsPage() {
       ? String(obs.facultyFinalMarks)
       : (obs.aiRecommendedMarks !== null && obs.aiRecommendedMarks !== undefined
           ? String(obs.aiRecommendedMarks)
-          : (obs.marksAwarded !== null && obs.marksAwarded !== undefined ? String(obs.marksAwarded) : '10'));
+          : (obs.marksAwarded !== null && obs.marksAwarded !== undefined ? String(obs.marksAwarded) : String(rubricConfig.totalMarks || 40)));
           
     setEvalMarks(initialMarks);
     setEvalFeedback(obs.facultyRemarks || obs.feedback || '');
 
     // Parse existing rubric marks if available
-    let initialAim = 2;
-    let initialAlgo = 3;
-    let initialComp = 2;
-    let initialExec = 3;
+    const initialScores = {};
+    rubricConfig.categories.forEach(c => {
+      initialScores[c.id] = c.maxMarks;
+    });
+
     try {
       const rep = obs.aiEvaluationReport ? (typeof obs.aiEvaluationReport === 'string' ? JSON.parse(obs.aiEvaluationReport) : obs.aiEvaluationReport) : null;
-      if (rep?.facultyEvaluation?.marksBreakdown) {
-        const mb = rep.facultyEvaluation.marksBreakdown;
-        initialAim = mb.aim ?? 2;
-        initialAlgo = mb.algorithm ?? 3;
-        initialComp = mb.compilation ?? 2;
-        initialExec = mb.execution ?? 3;
-      } else if (rep?.breakdown) {
-        initialAim = Math.min(2, rep.breakdown.observationCompleteness?.score ?? 2);
-        initialAlgo = Math.min(3, rep.breakdown.algorithmCorrectness?.score ?? 3);
-        initialComp = Math.min(2, rep.breakdown.programCorrectness?.score ?? 2);
-        initialExec = Math.min(3, rep.breakdown.outputAccuracy?.score ?? 3);
+      if (rep?.facultyEvaluation?.marksBreakdown?.categoryScores) {
+        Object.assign(initialScores, rep.facultyEvaluation.marksBreakdown.categoryScores);
       }
     } catch (e) {}
 
-    setRubricAim(String(initialAim));
-    setRubricAlgo(String(initialAlgo));
-    setRubricComp(String(initialComp));
-    setRubricExec(String(initialExec));
+    setRubricScores(initialScores);
   };
 
   const handleEvaluate = async (action = 'APPROVED') => {
@@ -148,11 +158,16 @@ export default function FacultyObservationsPage() {
           action,
           facultyId,
           marksBreakdown: {
-            aim: parseFloat(rubricAim) || 0,
-            algorithm: parseFloat(rubricAlgo) || 0,
-            compilation: parseFloat(rubricComp) || 0,
-            execution: parseFloat(rubricExec) || 0,
-            total: action === 'REJECTED' ? 0 : parseFloat(evalMarks || 0)
+            categoryScores: rubricScores,
+            categories: rubricConfig.categories.map(c => ({
+              id: c.id,
+              name: c.name,
+              score: rubricScores[c.id] ?? c.maxMarks,
+              maxMarks: c.maxMarks
+            })),
+            total: action === 'REJECTED' ? 0 : parseFloat(evalMarks || 0),
+            maxTotal: rubricConfig.totalMarks || 40,
+            percentage: Math.round(((parseFloat(evalMarks) || 0) / (rubricConfig.totalMarks || 40)) * 100)
           }
         })
       });
@@ -735,151 +750,132 @@ export default function FacultyObservationsPage() {
               </div>
             )}
 
-            {/* Faculty Evaluation Control & Action Panel with Granular Rubric Breakdown */}
+            {/* Faculty Evaluation Control & Action Panel with Dynamic 4-Category Rubric */}
             <div className="p-4 md:p-5 rounded-xl bg-[#181824] border border-indigo-500/30 space-y-4">
+              {/* AI ASSISTANCE DISCLOSURE PANEL */}
+              {(() => {
+                const rep = activeObs?.aiEvaluationReport ? (typeof activeObs.aiEvaluationReport === 'string' ? (() => { try { return JSON.parse(activeObs.aiEvaluationReport); } catch { return null; } })() : activeObs.aiEvaluationReport) : null;
+                const aiAssistance = rep?.aiAssistance || activeObs?.aiAssistance;
+                const hasAi = Boolean(aiAssistance?.used);
+
+                return (
+                  <div className={`p-4 rounded-xl border transition-all ${
+                    hasAi 
+                      ? 'bg-amber-950/20 border-amber-500/40 text-amber-200' 
+                      : 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200'
+                  }`}>
+                    <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+                      <div className="flex items-center gap-2">
+                        <Bot className={`w-4 h-4 ${hasAi ? 'text-amber-400' : 'text-emerald-400'}`} />
+                        <h5 className="font-bold text-xs uppercase tracking-wider text-white">
+                          AI Assistance Disclosure & Academic Integrity Log
+                        </h5>
+                      </div>
+                      <span className={`text-[11px] font-mono font-bold px-3 py-0.5 rounded-full border ${
+                        hasAi 
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse' 
+                          : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      }`}>
+                        AI Assistance Used: {hasAi ? 'YES' : 'NO (Independently Authored)'}
+                      </span>
+                    </div>
+
+                    {hasAi ? (
+                      <div className="space-y-1.5 text-xs text-zinc-300 font-mono pt-2 border-t border-amber-500/20 bg-black/30 p-3 rounded-lg">
+                        <div className="flex items-center gap-2">
+                          <span className="text-zinc-500 w-32 shrink-0">Feature Used:</span>
+                          <span className="font-bold text-amber-300 px-2 py-0.5 bg-amber-500/10 rounded border border-amber-500/30">
+                            {aiAssistance.feature || 'Code Assistant'}
+                          </span>
+                        </div>
+                        {aiAssistance.issue && (
+                          <div className="flex items-start gap-2">
+                            <span className="text-zinc-500 w-32 shrink-0">Issue Addressed:</span>
+                            <span className="text-zinc-200">{aiAssistance.issue}</span>
+                          </div>
+                        )}
+                        {aiAssistance.suggestion && (
+                          <div className="flex items-start gap-2">
+                            <span className="text-zinc-500 w-32 shrink-0">Applied Suggestion:</span>
+                            <span className="text-emerald-300">{aiAssistance.suggestion}</span>
+                          </div>
+                        )}
+                        {aiAssistance.timestamp && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-zinc-500 w-32 shrink-0">Recorded At:</span>
+                            <span className="text-zinc-400">{new Date(aiAssistance.timestamp).toLocaleString()}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        Student independently authored, compiled, and verified this observation without applying automated AI code corrections or optimizations.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <h4 className="font-bold text-white text-sm flex items-center gap-2">
                     <Award className="w-4 h-4 text-indigo-400" />
-                    Academic Grading & Faculty Verification (Rubric-based Manual Marks)
+                    Academic Grading & Faculty Verification (Institutional 4-Category Rubric)
                   </h4>
                   <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Allocate manual marks for each component individually (Aim, Algorithm, Compilation, Execution) or adjust total.
+                    HOD-Configured 4 assessment categories. Allocate marks for each category individually or adjust total.
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {activeObs.aiRecommendedMarks !== null && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const rep = activeObs.aiEvaluationReport ? (typeof activeObs.aiEvaluationReport === 'string' ? JSON.parse(activeObs.aiEvaluationReport) : activeObs.aiEvaluationReport) : null;
-                        const a = String(Math.min(2, rep?.breakdown?.observationCompleteness?.score ?? 2));
-                        const b = String(Math.min(3, rep?.breakdown?.algorithmCorrectness?.score ?? 3));
-                        const c = String(Math.min(2, rep?.breakdown?.programCorrectness?.score ?? 2));
-                        const d = String(Math.min(3, rep?.breakdown?.outputAccuracy?.score ?? 3));
-                        setRubricAim(a);
-                        setRubricAlgo(b);
-                        setRubricComp(c);
-                        setRubricExec(d);
-                        setEvalMarks(String(activeObs.aiRecommendedMarks));
-                      }}
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 text-xs font-semibold"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>⚡ Auto-Fill from AI ({activeObs.aiRecommendedMarks}/10)</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      setRubricAim('2');
-                      setRubricAlgo('3');
-                      setRubricComp('2');
-                      setRubricExec('3');
-                      setEvalMarks('10');
+                      const fullScores = {};
+                      rubricConfig.categories.forEach(c => {
+                        fullScores[c.id] = c.maxMarks;
+                      });
+                      setRubricScores(fullScores);
+                      setEvalMarks(String(rubricConfig.totalMarks || 40));
                     }}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-semibold"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-semibold cursor-pointer"
                   >
-                    <span>💯 10/10 Full</span>
+                    <span>💯 {rubricConfig.totalMarks || 40}/{rubricConfig.totalMarks || 40} Full Marks</span>
                   </button>
                 </div>
               </div>
 
-              {/* Rubric Breakdown Grid (Aim, Algorithm, Compilation, Execution, Total) */}
+              {/* Rubric Breakdown Grid (Dynamic 4 Categories Configured by HOD) */}
               <div className="p-3.5 rounded-xl bg-[#10101a] border border-zinc-800 space-y-3">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 block">
-                  Component-Wise Rubric Marks Breakdown (Manual Faculty Control)
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 block">
+                    Institutional 4-Category Rubric Breakdown
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    Total Max: {rubricConfig.totalMarks || 40} Marks
+                  </span>
+                </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  {/* Aim Marks */}
-                  <div className="p-2.5 rounded-lg bg-[#151522] border border-zinc-700/80">
-                    <label className="block text-[10px] font-bold text-zinc-300 uppercase mb-1">
-                      1. Aim & Objective
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max="2"
-                        step="0.5"
-                        value={rubricAim}
-                        onChange={(e) => {
-                          setRubricAim(e.target.value);
-                          updateRubricTotal(e.target.value, rubricAlgo, rubricComp, rubricExec);
-                        }}
-                        className="w-full bg-[#0c0c14] border border-zinc-700 rounded px-2 py-1 text-sm text-center font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
-                      />
-                      <span className="text-xs text-zinc-500 font-mono font-bold">/2</span>
+                  {rubricConfig.categories?.map((cat, idx) => (
+                    <div key={cat.id || idx} className="p-2.5 rounded-lg bg-[#151522] border border-zinc-700/80">
+                      <label className="block text-[10px] font-bold text-zinc-300 uppercase mb-1 truncate" title={cat.name}>
+                        {idx + 1}. {cat.name}
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min="0"
+                          max={cat.maxMarks}
+                          step="0.5"
+                          value={rubricScores[cat.id] ?? cat.maxMarks}
+                          onChange={(e) => updateRubricScore(cat.id, e.target.value)}
+                          className="w-full bg-[#0c0c14] border border-zinc-700 rounded px-2 py-1 text-sm text-center font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
+                        />
+                        <span className="text-xs text-zinc-500 font-mono font-bold">/{cat.maxMarks}</span>
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Algorithm Marks */}
-                  <div className="p-2.5 rounded-lg bg-[#151522] border border-zinc-700/80">
-                    <label className="block text-[10px] font-bold text-zinc-300 uppercase mb-1">
-                      2. Algorithm / Logic
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max="3"
-                        step="0.5"
-                        value={rubricAlgo}
-                        onChange={(e) => {
-                          setRubricAlgo(e.target.value);
-                          updateRubricTotal(rubricAim, e.target.value, rubricComp, rubricExec);
-                        }}
-                        className="w-full bg-[#0c0c14] border border-zinc-700 rounded px-2 py-1 text-sm text-center font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
-                      />
-                      <span className="text-xs text-zinc-500 font-mono font-bold">/3</span>
-                    </div>
-                  </div>
-
-                  {/* Compilation Marks */}
-                  <div className="p-2.5 rounded-lg bg-[#151522] border border-zinc-700/80">
-                    <label className="block text-[10px] font-bold text-zinc-300 uppercase mb-1">
-                      3. Compilation / Syntax
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max="2"
-                        step="0.5"
-                        value={rubricComp}
-                        onChange={(e) => {
-                          setRubricComp(e.target.value);
-                          updateRubricTotal(rubricAim, rubricAlgo, e.target.value, rubricExec);
-                        }}
-                        className="w-full bg-[#0c0c14] border border-zinc-700 rounded px-2 py-1 text-sm text-center font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
-                      />
-                      <span className="text-xs text-zinc-500 font-mono font-bold">/2</span>
-                    </div>
-                  </div>
-
-                  {/* Execution Marks */}
-                  <div className="p-2.5 rounded-lg bg-[#151522] border border-zinc-700/80">
-                    <label className="block text-[10px] font-bold text-zinc-300 uppercase mb-1">
-                      4. Execution & Correct
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max="3"
-                        step="0.5"
-                        value={rubricExec}
-                        onChange={(e) => {
-                          setRubricExec(e.target.value);
-                          updateRubricTotal(rubricAim, rubricAlgo, rubricComp, e.target.value);
-                        }}
-                        className="w-full bg-[#0c0c14] border border-zinc-700 rounded px-2 py-1 text-sm text-center font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
-                      />
-                      <span className="text-xs text-zinc-500 font-mono font-bold">/3</span>
-                    </div>
-                  </div>
+                  ))}
 
                   {/* Total Marks */}
                   <div className="p-2.5 rounded-lg bg-indigo-950/40 border border-indigo-500/40 shadow-inner col-span-2 sm:col-span-1">
@@ -890,14 +886,14 @@ export default function FacultyObservationsPage() {
                       <input
                         type="number"
                         min="0"
-                        max="10"
+                        max={rubricConfig.totalMarks || 40}
                         step="0.5"
-                        placeholder="10"
+                        placeholder={String(rubricConfig.totalMarks || 40)}
                         value={evalMarks}
                         onChange={(e) => setEvalMarks(e.target.value)}
                         className="w-full bg-[#0c0c14] border border-indigo-500/60 rounded px-2 py-1 text-sm text-center font-mono font-extrabold text-emerald-400 focus:outline-none focus:border-indigo-400"
                       />
-                      <span className="text-xs text-indigo-300 font-mono font-bold">/10</span>
+                      <span className="text-xs text-indigo-300 font-mono font-bold">/{rubricConfig.totalMarks || 40}</span>
                     </div>
                   </div>
                 </div>

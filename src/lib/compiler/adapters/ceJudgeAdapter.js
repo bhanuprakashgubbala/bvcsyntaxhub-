@@ -64,11 +64,12 @@ export async function executeCEJudge(code, langKey, stdin = '', { timeoutMs = 15
   const data = await res.json();
   const stdout = data.stdout ? Buffer.from(data.stdout, 'base64').toString('utf8') : "";
   const stderr = data.stderr ? Buffer.from(data.stderr, 'base64').toString('utf8') : "";
-  const compileError = data.compile_output ? Buffer.from(data.compile_output, 'base64').toString('utf8') : "";
+  const compileOutput = data.compile_output ? Buffer.from(data.compile_output, 'base64').toString('utf8') : "";
   const message = data.message ? Buffer.from(data.message, 'base64').toString('utf8') : "";
   const statusId = data.status?.id || 0;
   const isSuccess = statusId === 3; // 3 = Accepted in Judge0
-  const isCompilationError = statusId === 6 || Boolean(compileError);
+  // Compilation Error is strictly statusId 6 (or when compilation actually failed)
+  const isCompilationError = statusId === 6;
   const isTimeout = statusId === 5;
 
   let executionStatus = 'success';
@@ -81,17 +82,17 @@ export async function executeCEJudge(code, langKey, stdin = '', { timeoutMs = 15
   }
 
   let outputText = "";
-  if (compileError) {
-    outputText = `❌ Compilation Error:\n${compileError}`;
+  if (isCompilationError) {
+    outputText = `❌ Compilation Error:\n${compileOutput || stderr || "Compilation failed."}`;
   } else if (isTimeout) {
-    outputText = `❌ Time Limit Exceeded (Exceeded time limit)\n${stdout ? `Partial stdout:\n${stdout}` : ''}`;
+    outputText = `❌ Time Limit Exceeded (Execution exceeded time limit)\n${stdout ? `Partial stdout:\n${stdout}` : ''}`;
   } else if (stderr && !isSuccess) {
     outputText = stdout ? `${stdout}\n❌ Runtime Error:\n${stderr}` : `❌ Runtime Error:\n${stderr}`;
   } else if (stderr) {
-    // Non-fatal stderr (compiler warning or standard error stream)
-    outputText = stdout ? `${stdout}\n⚠️ STDERR:\n${stderr}` : `⚠️ STDERR:\n${stderr}`;
+    // Non-fatal stderr (compiler warning or standard error stream on success)
+    outputText = stdout || stderr;
   } else if (!isSuccess) {
-    outputText = stdout ? `${stdout}\n❌ Execution Status: ${data.status?.description || message || "Error"}` : `❌ Execution Status: ${data.status?.description || message || "Error"}`;
+    outputText = stdout ? `${stdout}\n❌ Execution Error: ${data.status?.description || message || "Error"}` : `❌ Execution Error: ${data.status?.description || message || "Error"}`;
   } else {
     // Successful execution (even if stdout is empty)
     outputText = stdout !== "" ? stdout : "✅ Program executed with no console output (exit code 0).";
@@ -103,7 +104,7 @@ export async function executeCEJudge(code, langKey, stdin = '', { timeoutMs = 15
     success: isSuccess,
     stdout,
     stderr: stderr || (!isSuccess && statusId !== 3 ? (data.status?.description || message) : ""),
-    compileError,
+    compileError: isCompilationError ? compileOutput : "",
     output: outputText,
     exitCode: isSuccess ? 0 : (data.exit_code ?? (isCompilationError ? 1 : (isTimeout ? 124 : 1))),
     time: data.time ? `${data.time}s` : undefined,

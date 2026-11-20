@@ -65,11 +65,27 @@ export default function CodeArenaWorkspace({ problem, initialTask = null }) {
 
   // Task & Academic Lab Context
   const [task, setTask] = useState(initialTask);
-  const [studentProfile, setStudentProfile] = useState({
-    name: 'A. Surya Teja',
-    rollNumber: '25221A0501',
-    section: 'CSE-A',
-    email: '25221A0501@bvcgroup.in'
+  const [studentProfile, setStudentProfile] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const savedName = localStorage.getItem('bvcec-user-name');
+      const savedRoll = localStorage.getItem('bvcec-user-roll');
+      const savedEmail = localStorage.getItem('bvcec-user-email');
+      const savedSection = localStorage.getItem('bvcec-user-section');
+      if (savedName || savedRoll) {
+        return {
+          name: savedName || 'Student',
+          rollNumber: savedRoll || '',
+          section: savedSection || 'CSE-A',
+          email: savedEmail || ''
+        };
+      }
+    }
+    return {
+      name: 'Student',
+      rollNumber: '',
+      section: 'CSE-A',
+      email: ''
+    };
   });
 
   // Digital Observation Fields - Must start empty for uncompleted lab tasks
@@ -106,13 +122,22 @@ export default function CodeArenaWorkspace({ problem, initialTask = null }) {
 
   const languageMap = {
     'Python': 'python',
+    'python': 'python',
     'Java': 'java',
+    'java': 'java',
     'C++': 'cpp',
+    'cpp': 'cpp',
     'C': 'c',
+    'c': 'c',
     'JavaScript': 'javascript',
+    'javascript': 'javascript',
+    'Javascript': 'javascript',
     'TypeScript': 'typescript',
+    'typescript': 'typescript',
     'Go': 'go',
-    'Rust': 'rust'
+    'go': 'go',
+    'Rust': 'rust',
+    'rust': 'rust'
   };
 
   const getServerDisplayName = (id) => {
@@ -210,7 +235,7 @@ export default function CodeArenaWorkspace({ problem, initialTask = null }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           server: serverToRun,
-          language: languageMap[language] || language.toLowerCase(),
+          language: (languageMap[language] || (language ? String(language).toLowerCase() : 'python')),
           code: code,
           stdin: customInput || '',
           autoFallback: autoFallback
@@ -378,7 +403,7 @@ export default function CodeArenaWorkspace({ problem, initialTask = null }) {
         body: JSON.stringify({
           userId: userId || null,
           problemId: problem.id,
-          language: languageMap[language] || language.toLowerCase(),
+          language: (languageMap[language] || (language ? String(language).toLowerCase() : 'python')),
           code: code,
           server: selectedServer,
           evaluate: true
@@ -408,6 +433,22 @@ export default function CodeArenaWorkspace({ problem, initialTask = null }) {
         if (isAccepted) {
           report += `\n🎉 Status: ACCEPTED!\nYou earned ${subData.pointsEarned || problem.points || 10} points!\nSubmission ID: ${subData.submission?.id || 'SUB-' + Date.now().toString(36)}`;
           setSubmissionSuccess(true);
+          try {
+            fetch('/api/learning-hub/progress', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userId: userId || 'student-surya',
+                type: 'codearena_solve',
+                data: {
+                  problemId: problem.id,
+                  status: 'Accepted',
+                  language: (languageMap[language] || (language ? String(language).toLowerCase() : 'python')),
+                  code: code
+                }
+              })
+            }).catch(() => {});
+          } catch (e) {}
         } else {
           report += `\n❌ Status: ${evalRes.status.toUpperCase()}\nReview diagnostics above and revise your solution.`;
           setSubmissionSuccess(false);

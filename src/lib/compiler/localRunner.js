@@ -60,8 +60,12 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
       } catch (e) {}
     }, timeoutMs);
 
-    if (stdin && stdin.length > 0) {
-      child.stdin.write(stdin, 'utf8');
+    let effectiveStdin = stdin || '';
+    if ((!effectiveStdin || !effectiveStdin.trim()) && isPython && code.includes('input(')) {
+      effectiveStdin = '\n\n\n\n\n';
+    }
+    if (effectiveStdin && effectiveStdin.length > 0) {
+      child.stdin.write(effectiveStdin, 'utf8');
     }
     child.stdin.end();
 
@@ -80,19 +84,7 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
     child.on('error', async (err) => {
       clearTimeout(timer);
       await cleanupTemp(tempDir);
-      resolve({
-        serverId: 'local',
-        serverName: 'Local Native Sandboxed Engine',
-        success: false,
-        stdout: '',
-        stderr: err.message,
-        compileError: err.message,
-        output: `❌ Process Launch Error: ${err.message}`,
-        exitCode: 1,
-        time: `${((performance.now() - startTime) / 1000).toFixed(3)}s`,
-        status: 'runtime_error',
-        engineDetail: `Host Native Runner (${isPython ? 'Python 3' : 'Node.js'})`
-      });
+      reject(new Error(`Process Launch Error: ${err.message}`));
     });
 
     child.on('close', async (code, signal) => {
@@ -100,6 +92,15 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
       const elapsedMs = Math.round(performance.now() - startTime);
       const elapsedSec = (elapsedMs / 1000).toFixed(3) + 's';
       await cleanupTemp(tempDir);
+
+      stdoutData = stdoutData.replace(/\r\n/g, '\n');
+      stderrData = stderrData.replace(/\r\n/g, '\n');
+
+      // College Data Privacy: Sanitize absolute host/server filesystem paths
+      const sanitizedStderr = stderrData
+        .replaceAll(tempDir, '')
+        .replace(/File ".*[\\\/]([^\\\/]+)",/g, 'File "$1",')
+        .replace(/[A-Za-z]:\\[^ \n\r\t"]+[\\\/]([^\\\/]+)/g, '$1');
 
       if (isTimedOut) {
         resolve({
@@ -120,10 +121,11 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
 
       const isSuccess = code === 0;
       const isSyntaxError = Boolean(
-        stderrData && (
-          stderrData.includes('SyntaxError') ||
-          stderrData.includes('IndentationError') ||
-          stderrData.includes('TabError')
+        !isSuccess &&
+        sanitizedStderr && (
+          sanitizedStderr.includes('SyntaxError') ||
+          sanitizedStderr.includes('IndentationError') ||
+          sanitizedStderr.includes('TabError')
         )
       );
 
@@ -133,11 +135,11 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
       }
 
       let outputText = '';
-      if (stderrData && !isSuccess) {
+      if (sanitizedStderr && !isSuccess) {
         const errorType = isSyntaxError ? 'Syntax / Compilation Error' : 'Runtime Error';
-        outputText = stdoutData ? `${stdoutData}\n❌ ${errorType}:\n${stderrData}` : `❌ ${errorType}:\n${stderrData}`;
-      } else if (stderrData) {
-        outputText = stdoutData ? `${stdoutData}\n⚠️ STDERR:\n${stderrData}` : `⚠️ STDERR:\n${stderrData}`;
+        outputText = stdoutData ? `${stdoutData}\n❌ ${errorType}:\n${sanitizedStderr}` : `❌ ${errorType}:\n${sanitizedStderr}`;
+      } else if (!isSuccess) {
+        outputText = stdoutData ? `${stdoutData}\n❌ Runtime Error (exit code ${code})` : `❌ Runtime Error (exit code ${code})`;
       } else {
         outputText = stdoutData !== '' ? stdoutData : '✅ Program executed with no console output (exit code 0).';
       }
@@ -147,8 +149,8 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
         serverName: 'Local Native Sandboxed Engine',
         success: isSuccess,
         stdout: stdoutData,
-        stderr: stderrData,
-        compileError: isSyntaxError ? stderrData : '',
+        stderr: isSuccess ? '' : sanitizedStderr,
+        compileError: (!isSuccess && isSyntaxError) ? sanitizedStderr : '',
         output: outputText,
         exitCode: code ?? 0,
         time: elapsedSec,

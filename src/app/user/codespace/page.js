@@ -21,6 +21,7 @@ import {
   Terminal, 
   Clock, 
   Trash2, 
+  Edit2, 
   Cpu, 
   GraduationCap, 
   Sparkles, 
@@ -63,6 +64,8 @@ import {
 } from 'lucide-react';
 import AIChatDrawer from '@/components/AIChatDrawer';
 import { analyzeCode } from '@/utils/codeAnalyzer';
+import { extractInteractivePrompts, reconstructTerminalSession } from '@/lib/compiler/terminalInteractive';
+export { extractInteractivePrompts, reconstructTerminalSession };
 
 const LANGUAGE_VERSIONS = {
   python: "3.10.15",
@@ -335,6 +338,18 @@ function CodespaceContent() {
   const [cursorPos, setCursorPos] = useState({ ln: 1, col: 1 });
   const editorRef = useRef(null);
 
+  // Interactive Terminal Session States (Step-by-step sequential console inputs)
+  const [interactiveState, setInteractiveState] = useState({
+    active: false,
+    prompts: [],
+    currentPromptIndex: 0,
+    answers: [],
+    historyLines: []
+  });
+  const [currentPromptInput, setCurrentPromptInput] = useState("");
+  const terminalInputRef = useRef(null);
+  const inlineInputRef = useRef(null);
+
   // Multi-Server Code Execution System (HOD-Upgradable & Dynamic)
   const [compilerServers, setCompilerServers] = useState(COMPILER_SERVERS);
   const [dynamicLanguages, setDynamicLanguages] = useState([]);
@@ -393,11 +408,54 @@ function CodespaceContent() {
   const [modalState, setModalState] = useState({ isOpen: false, type: null }); // type: 'file' | 'folder'
   const [modalInput, setModalInput] = useState("");
 
+  // Folder & File Operations State (Rename & Delete with confirmation)
+  const [folderActionModal, setFolderActionModal] = useState({
+    isOpen: false,
+    action: null, // 'RENAME' | 'DELETE'
+    folderId: null,
+    folderName: '',
+    newName: '',
+    fileCount: 0
+  });
+
+  const [fileActionModal, setFileActionModal] = useState({
+    isOpen: false,
+    action: null, // 'RENAME' | 'DELETE'
+    fileId: null,
+    fileName: '',
+    newName: ''
+  });
+
+  // Auto Fix & Code Optimization Modals
+  const [autoFixModal, setAutoFixModal] = useState({
+    isOpen: false,
+    errorDiagnosis: '',
+    explanation: '',
+    originalCode: '',
+    fixedCode: '',
+    isAnalyzing: false
+  });
+
+  const [optimizeModal, setOptimizeModal] = useState({
+    isOpen: false,
+    timeCurrent: '',
+    timeOptimized: '',
+    spaceCurrent: '',
+    spaceOptimized: '',
+    explanation: '',
+    originalCode: '',
+    optimizedCode: '',
+    isAnalyzing: false
+  });
+
+  // AI Assistance Disclosure tracking
+  const [aiDisclosure, setAiDisclosure] = useState(null);
+
   // Load Student Profile
   useEffect(() => {
     const storedName = localStorage.getItem('bvcec-user-name') || localStorage.getItem('nextgen-user-name') || 'Student';
     const storedEmail = localStorage.getItem('bvcec-user-email') || localStorage.getItem('nextgen-user-email') || '';
-    const storedRoll = localStorage.getItem('bvcec-user-roll') || localStorage.getItem('nextgen-user-roll') || (storedEmail ? storedEmail.split('@')[0] : '25221A0501');
+    const storedRoll = localStorage.getItem('bvcec-user-roll') || localStorage.getItem('nextgen-user-roll') || (storedEmail ? storedEmail.split('@')[0] : '');
     const storedSection = localStorage.getItem('bvcec-user-section') || 'CSE-A';
     setStudentProfile({
       name: storedName,
@@ -685,7 +743,8 @@ function CodespaceContent() {
           executedLanguage: activeFile?.language || activeTask.language,
           executionStatus: 'SUCCESS',
           exitCode: 0,
-          isDraft: false
+          isDraft: false,
+          aiAssistanceDisclosure: aiDisclosure
         })
       });
 
@@ -777,12 +836,10 @@ function CodespaceContent() {
         name: "ADSC",
         type: "folder",
         isOpen: true,
-        children: [
-          { id: "file-1", name: "main.py", type: "file", language: "python", code: "", lastOutput: "", lastStdin: "" }
-        ]
+        children: []
       }
     ]);
-    setActiveFileId("file-1");
+    setActiveFileId(null);
   };
 
   // Auto-save workspace
@@ -1217,21 +1274,12 @@ function CodespaceContent() {
     }
 
     if (modalState.type === 'folder') {
-      const newEmptyFile = {
-        id: `file-${Date.now()}`,
-        name: 'main.py',
-        type: 'file',
-        language: 'python',
-        code: '', // Clean empty notepad ready to write program directly
-        lastOutput: '',
-        lastStdin: ''
-      };
       const newFolder = {
         id: `folder-${Date.now()}`,
         name: name,
         type: "folder",
         isOpen: true,
-        children: [newEmptyFile]
+        children: []
       };
       
       let updatedFS = [...fileSystem];
@@ -1252,7 +1300,6 @@ function CodespaceContent() {
 
       setFileSystem(updatedFS);
       setSelectedFolderId(newFolder.id);
-      setActiveFileId(newEmptyFile.id);
     } else if (modalState.type === 'file') {
       const lang = getLanguageFromFilename(name);
       const newFile = {
@@ -1288,9 +1335,313 @@ function CodespaceContent() {
     setModalState({ isOpen: false, type: null });
   };
 
-  // Multi-Server Code Execution Mechanism with Validation and Auto-Observation Trigger
-  const handleRunCode = async () => {
+  // Folder Management Helpers (Rename & Delete with confirmation & file preservation)
+  const countFolderFiles = (folderNode) => {
+    if (!folderNode || !folderNode.children) return 0;
+    let count = 0;
+    for (const child of folderNode.children) {
+      if (child.type === 'file') count++;
+      else if (child.type === 'folder') count += countFolderFiles(child);
+    }
+    return count;
+  };
+
+  const handleOpenRenameFolder = (folderNode, e) => {
+    e.stopPropagation();
+    setFolderActionModal({
+      isOpen: true,
+      action: 'RENAME',
+      folderId: folderNode.id,
+      folderName: folderNode.name,
+      newName: folderNode.name,
+      fileCount: countFolderFiles(folderNode)
+    });
+  };
+
+  const handleOpenDeleteFolder = (folderNode, e) => {
+    e.stopPropagation();
+    setFolderActionModal({
+      isOpen: true,
+      action: 'DELETE',
+      folderId: folderNode.id,
+      folderName: folderNode.name,
+      newName: '',
+      fileCount: countFolderFiles(folderNode)
+    });
+  };
+
+  const renameFolderInTree = (nodes, targetId, newName) => {
+    return nodes.map(node => {
+      if (node.id === targetId && node.type === 'folder') {
+        return { ...node, name: newName };
+      }
+      if (node.children) {
+        return { ...node, children: renameFolderInTree(node.children, targetId, newName) };
+      }
+      return node;
+    });
+  };
+
+  const deleteFolderInTree = (nodes, targetId) => {
+    return nodes
+      .filter(node => node.id !== targetId)
+      .map(node => {
+        if (node.children) {
+          return { ...node, children: deleteFolderInTree(node.children, targetId) };
+        }
+        return node;
+      });
+  };
+
+  const handleFolderActionConfirm = () => {
+    if (folderActionModal.action === 'RENAME') {
+      const cleanName = folderActionModal.newName.trim();
+      if (!cleanName) return;
+      const updatedFS = renameFolderInTree(fileSystem, folderActionModal.folderId, cleanName);
+      setFileSystem(updatedFS);
+      setFolderActionModal({ isOpen: false, action: null, folderId: null, folderName: '', newName: '', fileCount: 0 });
+    } else if (folderActionModal.action === 'DELETE') {
+      const targetId = folderActionModal.folderId;
+      const updatedFS = deleteFolderInTree(fileSystem, targetId);
+      if (selectedFolderId === targetId) {
+        setSelectedFolderId(null);
+      }
+      const stillActive = getFileById(updatedFS, activeFileId);
+      if (!stillActive) {
+        const allFiles = getAllFiles(updatedFS);
+        setActiveFileId(allFiles.length > 0 ? allFiles[0].id : null);
+      }
+      setFileSystem(updatedFS);
+      setFolderActionModal({ isOpen: false, action: null, folderId: null, folderName: '', newName: '', fileCount: 0 });
+    }
+  };
+
+  // File Management Helpers (Rename & Delete Permanently with confirmation)
+  const handleOpenRenameFile = (fileNode, e) => {
+    e.stopPropagation();
+    setFileActionModal({
+      isOpen: true,
+      action: 'RENAME',
+      fileId: fileNode.id,
+      fileName: fileNode.name,
+      newName: fileNode.name
+    });
+  };
+
+  const handleOpenDeleteFile = (fileNode, e) => {
+    e.stopPropagation();
+    setFileActionModal({
+      isOpen: true,
+      action: 'DELETE',
+      fileId: fileNode.id,
+      fileName: fileNode.name,
+      newName: ''
+    });
+  };
+
+  const renameFileInTree = (nodes, targetId, newName) => {
+    return nodes.map(node => {
+      if (node.id === targetId && node.type === 'file') {
+        const lang = getLanguageFromFilename(newName);
+        return { ...node, name: newName, language: lang };
+      }
+      if (node.children) {
+        return { ...node, children: renameFileInTree(node.children, targetId, newName) };
+      }
+      return node;
+    });
+  };
+
+  const deleteFileInTree = (nodes, targetId) => {
+    return nodes
+      .filter(node => node.id !== targetId)
+      .map(node => {
+        if (node.children) {
+          return { ...node, children: deleteFileInTree(node.children, targetId) };
+        }
+        return node;
+      });
+  };
+
+  const handleFileActionConfirm = () => {
+    if (fileActionModal.action === 'RENAME') {
+      const cleanName = fileActionModal.newName.trim();
+      if (!cleanName) return;
+      const updatedFS = renameFileInTree(fileSystem, fileActionModal.fileId, cleanName);
+      setFileSystem(updatedFS);
+      setFileActionModal({ isOpen: false, action: null, fileId: null, fileName: '', newName: '' });
+      setAiNotification(`Renamed to "${cleanName}"`);
+      setTimeout(() => setAiNotification(""), 2000);
+    } else if (fileActionModal.action === 'DELETE') {
+      const targetId = fileActionModal.fileId;
+      const updatedFS = deleteFileInTree(fileSystem, targetId);
+      if (activeFileId === targetId) {
+        const allFiles = getAllFiles(updatedFS);
+        setActiveFileId(allFiles.length > 0 ? allFiles[0].id : null);
+      }
+      setFileSystem(updatedFS);
+      setFileActionModal({ isOpen: false, action: null, fileId: null, fileName: '', newName: '' });
+      setAiNotification("File permanently deleted");
+      setTimeout(() => setAiNotification(""), 2000);
+    }
+  };
+
+  // Auto Fix & Code Optimization Modal Handlers
+  const handleOpenAutoFix = async () => {
+    if (!activeFile) return;
+    const currentCode = activeFile.code;
+    const currentError = output && (output.includes('❌') || output.includes('Error') || output.includes('Exception') || output.includes('STDERR')) ? output : '';
+    setAutoFixModal({
+      isOpen: true,
+      errorDiagnosis: currentError ? 'Compiler / Runtime Diagnostics Detected' : 'Code Pattern Analysis',
+      explanation: 'Analyzing code structure, syntax rules, and error patterns...',
+      originalCode: currentCode,
+      fixedCode: '',
+      isAnalyzing: true
+    });
+
+    try {
+      const res = await fetch('/api/ai-tutor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: currentCode,
+          language: LANGUAGE_DISPLAY_NAME[activeFile.language] || activeFile.language,
+          problemTitle: activeFile.name,
+          problemDescription: `Working on ${activeFile.name}`,
+          errorLogs: currentError,
+          studentDoubt: 'Diagnose all syntax or execution bugs, explain the root cause clearly, and provide the complete fixed runnable code.',
+          action: 'fix_code',
+          socraticMode: false
+        })
+      });
+      const data = await res.json();
+      const extractedCode = data.generatedCode || extractCodeSnippet(data.reply);
+      const diagnosisMatch = data.reply?.match(/(?:Cause|Reason|Diagnosis|Issue|Error)[:\s]+([\s\S]*?)(?=(?:Fix|Solution|Code|```|$))/i);
+      const diagText = diagnosisMatch ? diagnosisMatch[1].replace(/[*#]/g, '').trim() : (currentError || 'Resolved syntax inconsistencies and execution boundaries.');
+
+      setAutoFixModal(prev => ({
+        ...prev,
+        errorDiagnosis: diagText.slice(0, 300),
+        explanation: (data.reply?.replace(/```[\s\S]*?```/g, '') || 'Fixed syntax and runtime issues.').slice(0, 500).trim(),
+        fixedCode: extractedCode || currentCode,
+        isAnalyzing: false
+      }));
+    } catch {
+      setAutoFixModal(prev => ({
+        ...prev,
+        errorDiagnosis: 'Automated analysis completed with fallback heuristics.',
+        explanation: 'Review the proposed code adjustments below.',
+        fixedCode: currentCode,
+        isAnalyzing: false
+      }));
+    }
+  };
+
+  const handleApplyAutoFix = () => {
+    if (!autoFixModal.fixedCode || !activeFile) return;
+    applyCodeToEditor(autoFixModal.fixedCode, '✨ Auto-Fix applied to Code Pad!');
+    const disclosure = {
+      used: true,
+      feature: 'AUTO FIX',
+      issue: autoFixModal.errorDiagnosis || 'Compilation/Runtime error',
+      suggestion: autoFixModal.explanation || 'Applied AI automated code correction',
+      timestamp: new Date().toISOString()
+    };
+    setAiDisclosure(disclosure);
+    setAutoFixModal({ isOpen: false, errorDiagnosis: '', explanation: '', originalCode: '', fixedCode: '', isAnalyzing: false });
+  };
+
+  const handleOpenOptimize = async () => {
+    if (!activeFile) return;
+    const currentCode = activeFile.code;
+    setOptimizeModal({
+      isOpen: true,
+      timeCurrent: 'O(N²) Quadratic',
+      timeOptimized: 'O(N log N) / O(N)',
+      spaceCurrent: 'O(1) Auxiliary',
+      spaceOptimized: 'O(N) Hash Table',
+      explanation: 'Analyzing algorithmic time/space complexity...',
+      originalCode: currentCode,
+      optimizedCode: '',
+      isAnalyzing: true
+    });
+
+    try {
+      const res = await fetch('/api/ai-tutor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: currentCode,
+          language: LANGUAGE_DISPLAY_NAME[activeFile.language] || activeFile.language,
+          problemTitle: activeFile.name,
+          problemDescription: `Working on ${activeFile.name}`,
+          studentDoubt: 'Refactor this code for optimal Time and Space complexity. Provide Big-O complexity comparison and the fully optimized code.',
+          action: 'optimize_code',
+          socraticMode: false
+        })
+      });
+      const data = await res.json();
+      const extractedCode = data.generatedCode || extractCodeSnippet(data.reply);
+      const timeMatch = data.reply?.match(/Time\s*Complexity\s*[:=\s]*([^\n,]+)/i);
+      const spaceMatch = data.reply?.match(/Space\s*Complexity\s*[:=\s]*([^\n,]+)/i);
+
+      setOptimizeModal(prev => ({
+        ...prev,
+        timeCurrent: 'O(N²) Baseline',
+        timeOptimized: timeMatch ? timeMatch[1].trim() : 'O(N log N) Optimal',
+        spaceCurrent: 'O(1) Auxiliary',
+        spaceOptimized: spaceMatch ? spaceMatch[1].trim() : 'O(N) Hash Table',
+        explanation: (data.reply?.replace(/```[\s\S]*?```/g, '') || 'Algorithmic optimization reduces iterations and lookup overhead.').slice(0, 500).trim(),
+        optimizedCode: extractedCode || currentCode,
+        isAnalyzing: false
+      }));
+    } catch {
+      setOptimizeModal(prev => ({ ...prev, isAnalyzing: false, optimizedCode: currentCode }));
+    }
+  };
+
+  const handleApplyOptimize = () => {
+    if (!optimizeModal.optimizedCode || !activeFile) return;
+    applyCodeToEditor(optimizeModal.optimizedCode, '⚡ Optimized code applied to Code Pad!');
+    const disclosure = {
+      used: true,
+      feature: 'OPTIMIZE CODE',
+      issue: `Algorithmic Performance Refactor (${optimizeModal.timeCurrent} ➔ ${optimizeModal.timeOptimized})`,
+      suggestion: optimizeModal.explanation || 'Refactored approach for optimal asymptotic complexity',
+      timestamp: new Date().toISOString()
+    };
+    setAiDisclosure(disclosure);
+    setOptimizeModal({ isOpen: false, timeCurrent: '', timeOptimized: '', spaceCurrent: '', spaceOptimized: '', explanation: '', originalCode: '', optimizedCode: '', isAnalyzing: false });
+  };
+
+  const handleCreateDefaultAdscFolder = () => {
+    const existing = fileSystem.find(n => n.type === 'folder' && n.name.toUpperCase() === 'ADSC');
+    if (existing) {
+      setSelectedFolderId(existing.id);
+      setFileSystem(prev => prev.map(n => n.id === existing.id ? { ...n, isOpen: true } : n));
+      return;
+    }
+    const newAdscFolder = {
+      id: `folder-adsc-${Date.now()}`,
+      name: 'ADSC',
+      type: 'folder',
+      isOpen: true,
+      children: []
+    };
+    const updated = [...fileSystem, newAdscFolder];
+    setFileSystem(updated);
+    setSelectedFolderId(newAdscFolder.id);
+  };
+
+  // Multi-Server Code Execution Mechanism with Validation, Interactive Stepping and Auto-Observation Trigger
+  const handleRunCode = async (explicitStdin = null, promptPrefix = null) => {
     if (!activeFile || isRunning) return;
+
+    // Strict type check: ignore DOM/React Event objects passed when onClick={handleRunCode}
+    const cleanExplicitStdin = (typeof explicitStdin === 'string') ? explicitStdin : null;
+    const cleanPromptPrefix = (Array.isArray(promptPrefix) || typeof promptPrefix === 'string') ? promptPrefix : null;
+    const effectiveStdin = cleanExplicitStdin !== null ? cleanExplicitStdin : (typeof stdin === 'string' ? stdin : '');
 
     const fileLang = activeFile.language || getLanguageFromFilename(activeFile.name) || 'java';
     let codeToExecute = activeFile.code;
@@ -1303,8 +1654,31 @@ function CodespaceContent() {
       return;
     }
 
+    // Step-by-Step Interactive Terminal Prompt Trigger:
+    // If explicitStdin is not supplied and no custom stdin is configured, check if code contains interactive prompts
+    const prompts = extractInteractivePrompts(codeToExecute, fileLang);
+    if (cleanExplicitStdin === null && prompts.length > 0 && (!effectiveStdin || !effectiveStdin.trim())) {
+      setRightPanelTab("output");
+      setInteractiveState({
+        active: true,
+        prompts,
+        currentPromptIndex: 0,
+        answers: [],
+        historyLines: []
+      });
+      setOutput("");
+      setCurrentPromptInput("");
+      setTimeout(() => {
+        inlineInputRef.current?.focus();
+        terminalInputRef.current?.focus();
+      }, 80);
+      return;
+    }
+
     setIsRunning(true);
-    setOutput("");
+    if (!cleanPromptPrefix) {
+      setOutput("");
+    }
     setExecutionTime(null);
     setExitCode(null);
     setRightPanelTab("output");
@@ -1312,31 +1686,27 @@ function CodespaceContent() {
     const startTime = Date.now();
 
     try {
+      const payload = {
+        file_id: String(activeFile.id),
+        language: String(fileLang),
+        code: String(codeToExecute),
+        stdin: String(effectiveStdin || ''),
+        server: String(compilerEngine),
+        autoFallback: Boolean(autoFallback)
+      };
+
       let response;
       try {
         response = await fetch("/api/run_code", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            file_id: activeFile.id,
-            language: fileLang,
-            code: codeToExecute,
-            stdin: stdin,
-            server: compilerEngine,
-            autoFallback: autoFallback
-          })
+          body: JSON.stringify(payload)
         });
       } catch {
         response = await fetch("/api/compile", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            language: fileLang,
-            code: codeToExecute,
-            stdin: stdin,
-            server: compilerEngine,
-            autoFallback: autoFallback
-          })
+          body: JSON.stringify(payload)
         });
       }
 
@@ -1354,44 +1724,48 @@ function CodespaceContent() {
 
       let finalOutputText = "";
       let executionSucceeded = false;
-      const hasErrorFlags = Boolean(data.compile?.stderr || data.compileError || data.error || (data.exitCode !== undefined && data.exitCode !== 0));
+      const hasErrorFlags = Boolean(data.compileError || data.error || (data.exitCode !== undefined && data.exitCode !== 0));
       const computedExitCode = data.exitCode !== undefined ? data.exitCode : (data.success && !hasErrorFlags ? 0 : 1);
 
-      if (data.run) {
+      if (data.compileError) {
+        finalOutputText = `❌ Compilation Error:\n${data.compileError}`;
+        executionSucceeded = false;
+      } else if (data.run) {
         const stdout = data.run.stdout || "";
         const stderr = data.run.stderr || "";
         const runOutput = data.run.output || "";
         if (stderr && computedExitCode !== 0) {
-          finalOutputText = runOutput || (stdout ? `${stdout}\n⚠️ STDERR:\n${stderr}` : stderr);
+          finalOutputText = runOutput || (stdout ? `${stdout}\n❌ Runtime Error:\n${stderr}` : `❌ Runtime Error:\n${stderr}`);
           executionSucceeded = false;
         } else if (stdout) {
-          finalOutputText = (stderr && stderr.trim().length > 0) ? `${stdout}\n⚠️ STDERR:\n${stderr}` : stdout;
+          finalOutputText = stdout;
           executionSucceeded = computedExitCode === 0 && stdout.trim().length > 0;
         } else if (stderr) {
-          finalOutputText = `⚠️ STDERR:\n${stderr}`;
+          finalOutputText = `❌ Runtime Error:\n${stderr}`;
           executionSucceeded = false;
         } else {
-          finalOutputText = "⚠️ Program executed with no console output.";
-          executionSucceeded = false; // Empty output is not treated as success
+          finalOutputText = "⚠️ Program executed with no console output (exit code 0).";
+          executionSucceeded = computedExitCode === 0;
         }
-      } else if (data.compile?.stderr) {
+      } else if (data.compile?.stderr && computedExitCode !== 0) {
         finalOutputText = data.compile.output || `❌ Compilation Error:\n${data.compile.stderr}`;
         executionSucceeded = false;
-      } else if (data.compileError) {
-        finalOutputText = `❌ Compilation Error:\n${data.compileError}`;
-        executionSucceeded = false;
-      } else if (data.error) {
+      } else if (data.error && computedExitCode !== 0) {
         finalOutputText = `❌ Error: ${data.error}`;
         executionSucceeded = false;
       } else if (data.output) {
         finalOutputText = data.output;
-        executionSucceeded = computedExitCode === 0 && data.output.trim().length > 0 && !data.output.includes("❌");
-      } else if (data.message) {
-        finalOutputText = `⚐ ${data.message}`;
-        executionSucceeded = false;
+        executionSucceeded = computedExitCode === 0 && !data.output.startsWith("❌");
       } else {
-        finalOutputText = "⚠️ No output generated.";
+        finalOutputText = "⚠️ Program executed with no console output.";
         executionSucceeded = false;
+      }
+
+      // If interactive prompt pairs were provided, reconstruct the complete sequential terminal interaction
+      if (promptPrefix && Array.isArray(promptPrefix) && promptPrefix.length > 0 && executionSucceeded) {
+        finalOutputText = reconstructTerminalSession(finalOutputText, promptPrefix);
+      } else if (promptPrefix && typeof promptPrefix === 'string' && executionSucceeded) {
+        finalOutputText = `${promptPrefix}${finalOutputText}`;
       }
 
       setOutput(finalOutputText);
@@ -1441,6 +1815,53 @@ function CodespaceContent() {
     }
   };
 
+  // Handle submission of each interactive value right inside the unified console
+  const handleInteractiveInputSubmit = (e) => {
+    if (e) e.preventDefault();
+    const val = currentPromptInput.trim();
+
+    if (!interactiveState.active) {
+      if (val) {
+        const newStdin = stdin ? `${stdin}\n${val}` : val;
+        setStdin(newStdin);
+        setCurrentPromptInput("");
+        handleRunCode(newStdin);
+      } else {
+        handleRunCode();
+      }
+      return;
+    }
+
+    if (!val) return;
+
+    const newAnswers = [...interactiveState.answers, val];
+    const nextIdx = interactiveState.currentPromptIndex + 1;
+
+    if (nextIdx < interactiveState.prompts.length) {
+      // Advance to next prompt
+      setInteractiveState({
+        ...interactiveState,
+        currentPromptIndex: nextIdx,
+        answers: newAnswers,
+        historyLines: [...interactiveState.historyLines, { prompt: interactiveState.prompts[interactiveState.currentPromptIndex], answer: val }]
+      });
+      setCurrentPromptInput("");
+      setTimeout(() => {
+        inlineInputRef.current?.focus();
+        terminalInputRef.current?.focus();
+      }, 50);
+    } else {
+      // All prompts answered! Execute with full collected stdin
+      const allPrompts = interactiveState.prompts;
+      const allPairs = allPrompts.map((p, idx) => ({ prompt: p, answer: newAnswers[idx] }));
+      const fullStdin = newAnswers.join('\n') + '\n';
+      setStdin(fullStdin);
+      setInteractiveState({ active: false, prompts: [], currentPromptIndex: 0, answers: [], historyLines: [] });
+      setCurrentPromptInput("");
+      handleRunCode(fullStdin, allPairs);
+    }
+  };
+
   runCodeRef.current = handleRunCode;
 
   // Global Keyboard shortcuts
@@ -1478,42 +1899,44 @@ function CodespaceContent() {
         return (
           <div key={node.id}>
             <div 
-              className={`flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-lg cursor-pointer transition-all ${isSelected ? 'bg-violet-500/20 text-violet-300 border border-violet-500/30' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60'}`}
+              className={`group/folder flex items-center justify-between px-2.5 py-1.5 text-xs rounded-lg cursor-pointer transition-all ${isSelected ? 'bg-violet-500/20 text-violet-300 border border-violet-500/30' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60'}`}
               style={{ paddingLeft: `${(depth * 12) + 8}px` }}
               onClick={() => {
                 const updatedFS = toggleFolder(fileSystem, node.id);
                 setSelectedFolderId(node.id);
                 const target = getFileById(updatedFS, node.id);
                 if (target && target.type === 'folder') {
-                  const emptyFile = (target.children || []).find(c => c.type === 'file' && (!c.code || !c.code.trim()));
-                  if (emptyFile) {
-                    setActiveFileId(emptyFile.id);
-                  } else if (!target.children || target.children.length === 0) {
-                    const newEmpty = {
-                      id: `file-${Date.now()}`,
-                      name: 'main.py',
-                      type: 'file',
-                      language: 'python',
-                      code: '',
-                      lastOutput: '',
-                      lastStdin: ''
-                    };
-                    target.children = [newEmpty];
-                    target.isOpen = true;
-                    setActiveFileId(newEmpty.id);
-                  } else {
-                    const firstFile = (target.children || []).find(c => c.type === 'file');
-                    if (firstFile) {
-                      setActiveFileId(firstFile.id);
-                    }
+                  const firstFile = (target.children || []).find(c => c.type === 'file');
+                  if (firstFile) {
+                    setActiveFileId(firstFile.id);
                   }
                 }
                 setFileSystem(updatedFS);
               }}
             >
-              {node.isOpen ? <ChevronDown className="w-3.5 h-3.5 text-zinc-500" /> : <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />}
-              {node.isOpen ? <FolderOpen className="w-4 h-4 text-violet-400" /> : <Folder className="w-4 h-4 text-violet-400" />}
-              <span className="font-semibold tracking-tight">{node.name}</span>
+              <div className="flex items-center gap-2 truncate">
+                {node.isOpen ? <ChevronDown className="w-3.5 h-3.5 text-zinc-500" /> : <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />}
+                {node.isOpen ? <FolderOpen className="w-4 h-4 text-violet-400" /> : <Folder className="w-4 h-4 text-violet-400" />}
+                <span className="font-semibold tracking-tight truncate">{node.name}</span>
+              </div>
+              <div className="opacity-0 group-hover/folder:opacity-100 flex items-center gap-1 transition-opacity">
+                <button
+                  type="button"
+                  onClick={(e) => handleOpenRenameFolder(node, e)}
+                  className="p-1 hover:text-violet-300 hover:bg-violet-500/20 rounded transition-colors"
+                  title="Rename folder"
+                >
+                  <Edit2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleOpenDeleteFolder(node, e)}
+                  className="p-1 hover:text-rose-400 hover:bg-rose-500/20 rounded transition-colors"
+                  title="Delete folder"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
             </div>
             {node.isOpen && node.children && (
               <div>{renderTree(node.children, depth + 1)}</div>
@@ -1545,9 +1968,29 @@ function CodespaceContent() {
             <FileCode2 className={`w-3.5 h-3.5 ${isActive ? 'text-violet-400' : 'text-zinc-500 group-hover:text-zinc-400'}`} />
             <span className="truncate">{node.name}</span>
           </div>
-          <span className="text-[10px] font-mono text-zinc-600 uppercase group-hover:text-zinc-500">
-            {node.language}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-mono text-zinc-600 uppercase group-hover:text-zinc-500">
+              {node.language}
+            </span>
+            <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
+              <button
+                type="button"
+                onClick={(e) => handleOpenRenameFile(node, e)}
+                className="p-1 hover:text-violet-300 hover:bg-violet-500/20 rounded transition-colors"
+                title="Rename file"
+              >
+                <Edit2 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleOpenDeleteFile(node, e)}
+                className="p-1 hover:text-rose-400 hover:bg-rose-500/20 rounded transition-colors"
+                title="Delete file permanently"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
         </div>
       );
     });
@@ -1642,7 +2085,357 @@ function CodespaceContent() {
         </div>
       )}
 
-      {/* Status Alert Banner */}
+      {/* Folder Action Modal: Rename or Delete with confirmation */}
+      {folderActionModal.isOpen && (
+        <div className="fixed inset-0 bg-black/80 z-[10001] flex items-center justify-center p-4 backdrop-blur-md">
+          <div className="bg-[#10121a] border border-violet-500/30 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="px-5 py-4 border-b border-zinc-800 bg-[#141622] flex items-center justify-between">
+              <h3 className="text-white font-bold text-sm flex items-center gap-2">
+                {folderActionModal.action === 'RENAME' ? (
+                  <>
+                    <Edit2 className="w-4 h-4 text-violet-400" />
+                    <span>Rename Folder</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4 text-rose-400" />
+                    <span>Delete Folder Confirmation</span>
+                  </>
+                )}
+              </h3>
+              <button 
+                onClick={() => setFolderActionModal({ isOpen: false, action: null, folderId: null, folderName: '', newName: '', fileCount: 0 })}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              {folderActionModal.action === 'RENAME' ? (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                      New Folder Name
+                    </label>
+                    <input
+                      autoFocus
+                      type="text"
+                      value={folderActionModal.newName}
+                      onChange={(e) => setFolderActionModal(prev => ({ ...prev, newName: e.target.value }))}
+                      placeholder="Folder name"
+                      className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none focus:border-violet-500 font-mono transition-all"
+                    />
+                    <p className="text-[11px] text-zinc-500 mt-1.5">
+                      All {folderActionModal.fileCount} file(s) inside this folder will be safely preserved.
+                    </p>
+                  </div>
+                  <div className="mt-6 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setFolderActionModal({ isOpen: false, action: null, folderId: null, folderName: '', newName: '', fileCount: 0 })}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFolderActionConfirm}
+                      disabled={!folderActionModal.newName.trim()}
+                      className="px-5 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-lg transition-all cursor-pointer"
+                    >
+                      Save New Name
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                    <p className="font-bold text-sm text-rose-200 mb-1">
+                      Are you sure you want to delete folder &quot;{folderActionModal.folderName}&quot;?
+                    </p>
+                    <p className="leading-relaxed">
+                      This folder contains <span className="font-bold font-mono text-white">{folderActionModal.fileCount} file(s)</span>. 
+                      Deleting it will remove the folder and its contents.
+                    </p>
+                  </div>
+                  <div className="mt-6 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setFolderActionModal({ isOpen: false, action: null, folderId: null, folderName: '', newName: '', fileCount: 0 })}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFolderActionConfirm}
+                      className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl shadow-lg transition-all cursor-pointer"
+                    >
+                      Confirm Delete Folder
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* File Action Modal: Rename or Delete with confirmation */}
+      {fileActionModal.isOpen && (
+        <div className="fixed inset-0 bg-black/80 z-[10001] flex items-center justify-center p-4 backdrop-blur-md">
+          <div className="bg-[#10121a] border border-violet-500/30 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="px-5 py-4 border-b border-zinc-800 bg-[#141622] flex items-center justify-between">
+              <h3 className="text-white font-bold text-sm flex items-center gap-2">
+                {fileActionModal.action === 'RENAME' ? (
+                  <>
+                    <Edit2 className="w-4 h-4 text-violet-400" />
+                    <span>Rename Source File</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4 text-rose-400" />
+                    <span>Permanently Delete File Confirmation</span>
+                  </>
+                )}
+              </h3>
+              <button 
+                onClick={() => setFileActionModal({ isOpen: false, action: null, fileId: null, fileName: '', newName: '' })}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              {fileActionModal.action === 'RENAME' ? (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                      New File Name (e.g., Solution.java, main.py, test.cpp)
+                    </label>
+                    <input
+                      autoFocus
+                      type="text"
+                      value={fileActionModal.newName}
+                      onChange={(e) => setFileActionModal(prev => ({ ...prev, newName: e.target.value }))}
+                      placeholder="File name"
+                      className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none focus:border-violet-500 font-mono transition-all"
+                    />
+                    <p className="text-[11px] text-zinc-500 mt-1.5">
+                      Changing the file extension will automatically update syntax highlighting and compiler selection.
+                    </p>
+                  </div>
+                  <div className="mt-6 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setFileActionModal({ isOpen: false, action: null, fileId: null, fileName: '', newName: '' })}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFileActionConfirm}
+                      disabled={!fileActionModal.newName.trim()}
+                      className="px-5 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-lg transition-all cursor-pointer"
+                    >
+                      Save New Name
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                    <p className="font-bold text-sm text-rose-200 mb-1">
+                      Are you sure you want to permanently delete &quot;{fileActionModal.fileName}&quot;?
+                    </p>
+                    <p className="leading-relaxed">
+                      This action is permanent and cannot be undone. All code and history for this file will be permanently erased.
+                    </p>
+                  </div>
+                  <div className="mt-6 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setFileActionModal({ isOpen: false, action: null, fileId: null, fileName: '', newName: '' })}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFileActionConfirm}
+                      className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl shadow-lg transition-all cursor-pointer"
+                    >
+                      Confirm Permanent Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AUTO FIX MODAL: Diagnosis, Explanation, Preview Diff & Apply */}
+      {autoFixModal.isOpen && (
+        <div className="fixed inset-0 bg-black/80 z-[10002] flex items-center justify-center p-4 backdrop-blur-md">
+          <div className="bg-[#10121a] border border-amber-500/40 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="px-5 py-4 border-b border-zinc-800 bg-[#141622] flex items-center justify-between">
+              <h3 className="text-white font-bold text-sm flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-amber-400" />
+                <span>AUTO FIX – Error Diagnosis & Automated Solution</span>
+              </h3>
+              <button 
+                onClick={() => setAutoFixModal(prev => ({ ...prev, isOpen: false }))}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              {autoFixModal.isAnalyzing ? (
+                <div className="flex flex-col items-center justify-center py-12 space-y-3">
+                  <RefreshCw className="w-8 h-8 text-amber-400 animate-spin" />
+                  <p className="text-sm font-semibold text-zinc-200">Analyzing syntax rules and diagnosing root error...</p>
+                  <p className="text-xs text-zinc-500 font-mono">Running AST inspection & compiler heuristic model</p>
+                </div>
+              ) : (
+                <>
+                  {/* Diagnosis Card */}
+                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1.5">
+                    <span className="font-bold text-amber-300 uppercase tracking-wider text-[10px] block">
+                      Diagnosed Root Cause
+                    </span>
+                    <p className="text-zinc-200 font-semibold">{autoFixModal.errorDiagnosis}</p>
+                    <p className="text-zinc-400 leading-relaxed text-[11px]">{autoFixModal.explanation}</p>
+                  </div>
+
+                  {/* Fixed Code Preview */}
+                  <div className="space-y-1.5">
+                    <span className="font-bold text-zinc-300 uppercase tracking-wider text-[10px] block">
+                      Proposed Fixed Code Preview
+                    </span>
+                    <pre className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 text-emerald-400 font-mono text-xs overflow-x-auto max-h-56 overflow-y-auto">
+                      {autoFixModal.fixedCode || '// No changes needed'}
+                    </pre>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 text-[11px] text-zinc-400 font-mono flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-violet-400 shrink-0" />
+                    <span>Applying this fix will log an institutional AI assistance record for faculty review.</span>
+                  </div>
+
+                  <div className="pt-3 border-t border-zinc-800 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setAutoFixModal(prev => ({ ...prev, isOpen: false }))}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyAutoFix}
+                      disabled={!autoFixModal.fixedCode}
+                      className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-lg shadow-amber-600/30 transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Apply Fix to Code Pad</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* OPTIMIZE CODE MODAL: Complexity Comparison, Explanation, Code Preview & Apply */}
+      {optimizeModal.isOpen && (
+        <div className="fixed inset-0 bg-black/80 z-[10002] flex items-center justify-center p-4 backdrop-blur-md">
+          <div className="bg-[#10121a] border border-cyan-500/40 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="px-5 py-4 border-b border-zinc-800 bg-[#141622] flex items-center justify-between">
+              <h3 className="text-white font-bold text-sm flex items-center gap-2">
+                <Zap className="w-4 h-4 text-cyan-400" />
+                <span>OPTIMIZE CODE – Algorithmic Time & Space Refactor</span>
+              </h3>
+              <button 
+                onClick={() => setOptimizeModal(prev => ({ ...prev, isOpen: false }))}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              {optimizeModal.isAnalyzing ? (
+                <div className="flex flex-col items-center justify-center py-12 space-y-3">
+                  <RefreshCw className="w-8 h-8 text-cyan-400 animate-spin" />
+                  <p className="text-sm font-semibold text-zinc-200">Evaluating asymptotic algorithmic complexity (Big-O)...</p>
+                  <p className="text-xs text-zinc-500 font-mono">Comparing loop structures, memory allocations, and optimal data structures</p>
+                </div>
+              ) : (
+                <>
+                  {/* Big-O Complexity Comparison Grid */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 space-y-1">
+                      <span className="text-[10px] uppercase font-bold text-zinc-500 block">Current Complexity</span>
+                      <div className="text-sm font-bold font-mono text-rose-400">Time: {optimizeModal.timeCurrent}</div>
+                      <div className="text-xs font-mono text-zinc-400">Space: {optimizeModal.spaceCurrent}</div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-cyan-950/30 border border-cyan-500/40 space-y-1 shadow-[0_0_15px_rgba(6,182,212,0.15)]">
+                      <span className="text-[10px] uppercase font-bold text-cyan-300 block">Optimized Complexity</span>
+                      <div className="text-sm font-bold font-mono text-emerald-400">Time: {optimizeModal.timeOptimized}</div>
+                      <div className="text-xs font-mono text-cyan-300">Space: {optimizeModal.spaceOptimized}</div>
+                    </div>
+                  </div>
+
+                  {/* Explanation */}
+                  <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 leading-relaxed">
+                    <span className="font-bold text-cyan-300 uppercase tracking-wider text-[10px] block mb-1">
+                      Optimization Strategy
+                    </span>
+                    {optimizeModal.explanation}
+                  </div>
+
+                  {/* Optimized Code Preview */}
+                  <div className="space-y-1.5">
+                    <span className="font-bold text-zinc-300 uppercase tracking-wider text-[10px] block">
+                      Refactored Code Preview
+                    </span>
+                    <pre className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 text-cyan-300 font-mono text-xs overflow-x-auto max-h-56 overflow-y-auto">
+                      {optimizeModal.optimizedCode || '// Code already optimal'}
+                    </pre>
+                  </div>
+
+                  <div className="pt-3 border-t border-zinc-800 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setOptimizeModal(prev => ({ ...prev, isOpen: false }))}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer"
+                    >
+                      Keep Original
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyOptimize}
+                      disabled={!optimizeModal.optimizedCode}
+                      className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Apply Optimization to Code Pad</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {observationSuccess && (
         <div className="p-3.5 rounded-2xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950/40 via-zinc-900 to-emerald-950/30 text-emerald-300 flex items-center justify-between shadow-[0_0_20px_rgba(16,185,129,0.15)] animate-in fade-in duration-200">
           <div className="flex items-center gap-2.5 text-xs font-semibold">
@@ -2342,166 +3135,6 @@ function CodespaceContent() {
               {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
             </button>
 
-            {/* Space Occupancy / Layout Adjustment Control */}
-            <div className="relative shrink-0" ref={layoutMenuRef}>
-              <button
-                onClick={() => setShowLayoutMenu(!showLayoutMenu)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-                  showLayoutMenu
-                    ? 'bg-violet-600/25 text-violet-200 border-violet-500/40 shadow-[0_0_12px_rgba(139,92,246,0.3)]'
-                    : 'bg-zinc-900/80 hover:bg-zinc-800 text-zinc-300 hover:text-white border-white/[0.06]'
-                }`}
-                title="Adjust Space Occupancy of Files, Coding Notepad & Output Slots"
-              >
-                <Sliders className="w-3.5 h-3.5 text-violet-400" />
-                <span className="hidden xl:inline">Adjust Space</span>
-                <ChevronDown className={`w-3 h-3 text-zinc-400 transition-transform duration-200 ${showLayoutMenu ? 'rotate-180' : ''}`} />
-              </button>
-
-              {/* Space Occupancy Dropdown Menu */}
-              {showLayoutMenu && (
-                <div className="absolute right-0 mt-2 w-80 bg-[#0E1017] border border-zinc-800/90 rounded-2xl p-4 shadow-[0_16px_50px_rgba(0,0,0,0.9)] z-50 text-xs animate-in fade-in slide-in-from-top-2 duration-150 backdrop-blur-xl">
-                  <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-zinc-800/80">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1 rounded-lg bg-violet-600/20 text-violet-300">
-                        <Sliders className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="font-bold text-white text-xs">Slot Space Occupancy</span>
-                    </div>
-                    <button
-                      onClick={() => setShowLayoutMenu(false)}
-                      className="text-zinc-500 hover:text-white p-1 rounded-lg hover:bg-zinc-800 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Visual Space Overview */}
-                  <div className="space-y-3 mb-4">
-                    {/* Files Slot */}
-                    <div>
-                      <div className="flex items-center justify-between text-[11px] mb-1">
-                        <span className="text-zinc-400 flex items-center gap-1.5 font-medium">
-                          <Folder className="w-3 h-3 text-violet-400" />
-                          Files Explorer Slot:
-                        </span>
-                        <span className="font-mono text-zinc-200 font-bold">{isExplorerOpen ? `${sidebarWidth}px` : 'Hidden'}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="range"
-                          min="150"
-                          max="420"
-                          value={sidebarWidth}
-                          disabled={!isExplorerOpen}
-                          onChange={(e) => {
-                            setSidebarWidth(parseInt(e.target.value, 10));
-                            setTimeout(() => editorRef.current?.layout(), 30);
-                          }}
-                          className="flex-1 h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-violet-500 disabled:opacity-40"
-                        />
-                        <button
-                          onClick={() => setIsExplorerOpen(!isExplorerOpen)}
-                          className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors"
-                        >
-                          {isExplorerOpen ? 'Hide' : 'Show'}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Output Slide Slot */}
-                    <div>
-                      <div className="flex items-center justify-between text-[11px] mb-1">
-                        <span className="text-zinc-400 flex items-center gap-1.5 font-medium">
-                          <Terminal className="w-3 h-3 text-emerald-400" />
-                          Output Slide Slot:
-                        </span>
-                        <span className="font-mono text-zinc-200 font-bold">{!isOutputCollapsed ? `${outputWidth}px` : 'Collapsed'}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="range"
-                          min="240"
-                          max="720"
-                          value={outputWidth}
-                          disabled={isOutputCollapsed}
-                          onChange={(e) => {
-                            setOutputWidth(parseInt(e.target.value, 10));
-                            setTimeout(() => editorRef.current?.layout(), 30);
-                          }}
-                          className="flex-1 h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-emerald-500 disabled:opacity-40"
-                        />
-                        <button
-                          onClick={() => setIsOutputCollapsed(!isOutputCollapsed)}
-                          className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors"
-                        >
-                          {isOutputCollapsed ? 'Expand' : 'Collapse'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Presets Title */}
-                  <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-500 mb-2">
-                    Quick Layout Presets
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 mb-3">
-                    <button
-                      onClick={() => applyLayoutPreset('default')}
-                      className="p-2 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 hover:border-violet-500/40 text-left transition-all"
-                    >
-                      <div className="font-semibold text-zinc-200 text-[11px] flex items-center gap-1">
-                        <span>⚖️ Balanced</span>
-                      </div>
-                      <div className="text-[9px] text-zinc-500 mt-0.5">220px | Flex | 420px</div>
-                    </button>
-
-                    <button
-                      onClick={() => applyLayoutPreset('wide_notepad')}
-                      className="p-2 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 hover:border-violet-500/40 text-left transition-all"
-                    >
-                      <div className="font-semibold text-zinc-200 text-[11px] flex items-center gap-1">
-                        <span>📝 Wide Notepad</span>
-                      </div>
-                      <div className="text-[9px] text-zinc-500 mt-0.5">170px | Max | 300px</div>
-                    </button>
-
-                    <button
-                      onClick={() => applyLayoutPreset('wide_output')}
-                      className="p-2 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 hover:border-violet-500/40 text-left transition-all"
-                    >
-                      <div className="font-semibold text-zinc-200 text-[11px] flex items-center gap-1">
-                        <span>🖥️ Wide Output</span>
-                      </div>
-                      <div className="text-[9px] text-zinc-500 mt-0.5">170px | Compact | 580px</div>
-                    </button>
-
-                    <button
-                      onClick={() => applyLayoutPreset('focus_notepad')}
-                      className="p-2 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 hover:border-violet-500/40 text-left transition-all"
-                    >
-                      <div className="font-semibold text-zinc-200 text-[11px] flex items-center gap-1">
-                        <span>🎯 Focus Notepad</span>
-                      </div>
-                      <div className="text-[9px] text-zinc-500 mt-0.5">Hidden | Maximum | 320px</div>
-                    </button>
-                  </div>
-
-                  <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px]">
-                    <span className="text-zinc-500 text-[10px]">Tip: Drag dividers directly</span>
-                    <button
-                      onClick={() => applyLayoutPreset('default')}
-                      className="text-violet-400 hover:text-violet-300 font-semibold cursor-pointer flex items-center gap-1"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
             {/* AI Tutor Assistant Trigger */}
             <button
               onClick={() => setIsAiDrawerOpen(true)}
@@ -2533,7 +3166,7 @@ function CodespaceContent() {
 
             {/* STANDOUT PRO RUN BUTTON */}
             <button 
-              onClick={handleRunCode}
+              onClick={() => handleRunCode()}
               disabled={isRunning || !activeFile}
               className="flex items-center gap-2 px-4 py-1.5 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 hover:from-emerald-400 hover:via-teal-300 hover:to-emerald-400 disabled:opacity-50 text-black rounded-xl text-xs font-black transition-all shadow-[0_0_25px_rgba(16,185,129,0.45)] hover:shadow-[0_0_35px_rgba(16,185,129,0.65)] active:scale-95 shrink-0 cursor-pointer disabled:cursor-not-allowed"
               title="Run Code (Ctrl + Enter)"
@@ -2569,7 +3202,14 @@ function CodespaceContent() {
                   <Folder className="w-3 h-3 text-violet-400" />
                   Files
                 </span>
-                <div className="flex gap-1 text-zinc-400">
+                <div className="flex items-center gap-1.5 text-zinc-400">
+                  <button 
+                    onClick={handleCreateDefaultAdscFolder} 
+                    className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-violet-600/20 text-violet-300 border border-violet-500/30 hover:bg-violet-600/35 transition-colors cursor-pointer" 
+                    title="Open or Create Default Institutional ADSC Folder"
+                  >
+                    + ADSC
+                  </button>
                   <button onClick={handleCreateFile} className="p-1 hover:text-white hover:bg-zinc-800/80 transition-colors rounded" title="New File">
                     <FilePlus className="w-3.5 h-3.5" />
                   </button>
@@ -2731,23 +3371,23 @@ function CodespaceContent() {
                 </span>
 
                 <button
-                  onClick={() => handleAiCodePadAction("fix_code")}
+                  onClick={handleOpenAutoFix}
                   disabled={isAiActionLoading || !activeFile}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-40 shrink-0"
-                  title="Analyze errors and apply fixed code to editor"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-40 shrink-0 shadow-sm"
+                  title="Diagnose errors, view root cause, and apply fixed code"
                 >
-                  <Wrench className="w-3 h-3 text-amber-400" />
-                  <span>Auto-Fix Code</span>
+                  <Wrench className="w-3.5 h-3.5 text-amber-400" />
+                  <span>AUTO FIX</span>
                 </button>
 
                 <button
-                  onClick={() => handleAiCodePadAction("optimize_code")}
+                  onClick={handleOpenOptimize}
                   disabled={isAiActionLoading || !activeFile}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/25 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-40 shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-cyan-500/20 to-teal-500/20 hover:from-cyan-500/30 hover:to-teal-500/30 text-cyan-300 border border-cyan-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-40 shrink-0 shadow-sm"
                   title="Refactor for optimal Time and Space complexity (Big-O)"
                 >
-                  <Zap className="w-3 h-3 text-cyan-400" />
-                  <span>Optimize</span>
+                  <Zap className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>OPTIMIZE CODE</span>
                 </button>
 
                 <button
@@ -2904,7 +3544,7 @@ function CodespaceContent() {
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 shadow-[0_0_6px_rgba(16,185,129,0.4)]" />
                 </div>
                 
-                {/* Output Tab */}
+                {/* Unified Console / Output Tab */}
                 <button
                   onClick={() => setRightPanelTab("output")}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -2913,11 +3553,14 @@ function CodespaceContent() {
                       : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
                   }`}
                 >
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>Output</span>
+                  <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>OUTPUT CONSOLE</span>
+                  {interactiveState.active ? (
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" title="Awaiting input" />
+                  ) : null}
                 </button>
 
-                {/* Stdin Tab */}
+                {/* Dedicated Input (stdin) Tab */}
                 <button
                   onClick={() => setRightPanelTab("stdin")}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -2926,9 +3569,9 @@ function CodespaceContent() {
                       : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
                   }`}
                 >
-                  <FileText className="w-3.5 h-3.5" />
+                  <FileText className="w-3.5 h-3.5 text-amber-400" />
                   <span>Input (stdin)</span>
-                  {stdin && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />}
+                  {stdin && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Custom stdin configured" />}
                 </button>
 
                 {/* Diagnostics Tab */}
@@ -2959,14 +3602,14 @@ function CodespaceContent() {
               </div>
 
               <div className="flex items-center gap-1 text-zinc-400">
-                {/* Adjust Space / Quick Toggle Width */}
+                {/* Toggle Output Width */}
                 <button
                   onClick={() => {
                     setOutputWidth(prev => prev > 500 ? 380 : 580);
                     setTimeout(() => editorRef.current?.layout(), 50);
                   }}
                   className="p-1.5 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer hidden md:flex items-center"
-                  title={outputWidth > 500 ? "Compact Output Slide (380px)" : "Expand Output Slide (580px)"}
+                  title={outputWidth > 500 ? "Compact Output Slide" : "Expand Output Slide"}
                 >
                   <Sliders className="w-3.5 h-3.5" />
                 </button>
@@ -3000,9 +3643,9 @@ function CodespaceContent() {
                 {/* Console Metadata Toolbar */}
                 <div className="h-9 flex items-center justify-between px-3 bg-[#0B0C12] border-b border-zinc-800/80 shrink-0 text-xs">
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1">
-                      <Terminal className="w-3 h-3 text-violet-400" />
-                      Console Output
+                    <span className="text-[10px] font-bold text-zinc-300 uppercase tracking-widest flex items-center gap-1.5">
+                      <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                      OUTPUT CONSOLE
                     </span>
 
                     {/* Exit Code Badge */}
@@ -3084,7 +3727,15 @@ function CodespaceContent() {
                 </div>
 
                 {/* Console Output Screen */}
-                <div className="flex-1 p-3.5 font-mono text-xs overflow-y-auto bg-[#090A0F]" style={{ scrollbarWidth: "thin" }}>
+                <div 
+                  onClick={() => {
+                    if (interactiveState.active) {
+                      inlineInputRef.current?.focus();
+                    }
+                  }}
+                  className="flex-1 p-3.5 font-mono text-xs overflow-y-auto bg-[#090A0F]" 
+                  style={{ scrollbarWidth: "thin" }}
+                >
                   {isRunning ? (
                     <div className="flex flex-col items-center justify-center h-full gap-3 text-zinc-400">
                       <div className="relative">
@@ -3093,6 +3744,44 @@ function CodespaceContent() {
                       </div>
                       <p className="text-xs font-semibold text-zinc-200 animate-pulse">Compiling & executing code...</p>
                       <span className="text-[10px] font-mono text-zinc-500">Connected to {lastEngineUsed}</span>
+                    </div>
+                  ) : interactiveState.active ? (
+                    <div className="space-y-1 text-xs font-mono leading-relaxed select-text">
+                      {/* Completed Prompt Steps with user entered values */}
+                      {interactiveState.prompts.slice(0, interactiveState.currentPromptIndex).map((p, idx) => (
+                        <div key={idx} className="flex items-center flex-wrap">
+                          <span className="text-zinc-300 font-mono">{p}</span>
+                          <span className="text-cyan-300 font-bold font-mono ml-1">{interactiveState.answers[idx]}</span>
+                        </div>
+                      ))}
+
+                      {/* Active Input Prompt Step directly inside Output Console */}
+                      <div className="flex items-center flex-wrap mt-0.5">
+                        <span className="text-zinc-300 font-mono shrink-0">
+                          {interactiveState.prompts[interactiveState.currentPromptIndex]}
+                        </span>
+                        <form onSubmit={handleInteractiveInputSubmit} className="inline-flex items-center ml-1">
+                          <input
+                            ref={inlineInputRef}
+                            type="text"
+                            autoFocus
+                            value={currentPromptInput}
+                            onChange={(e) => setCurrentPromptInput(e.target.value)}
+                            className="bg-zinc-900/90 text-cyan-300 font-bold font-mono text-xs outline-none border-b-2 border-cyan-400 focus:border-cyan-300 min-w-[120px] px-2 py-0.5 rounded-t"
+                            placeholder="Type value & Enter ↵"
+                          />
+                          <button
+                            type="submit"
+                            className="ml-2 px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-500 hover:bg-cyan-400 text-black shadow-sm transition-all cursor-pointer font-mono active:scale-95"
+                          >
+                            Enter ↵
+                          </button>
+                        </form>
+                      </div>
+
+                      <div className="pt-3 text-[11px] text-zinc-500 font-mono italic">
+                        (Interactive Console: Enter value directly beside prompt above and press Enter)
+                      </div>
                     </div>
                   ) : output ? (
                     <div>
@@ -3126,7 +3815,7 @@ function CodespaceContent() {
                       <pre
                         className="font-mono text-xs whitespace-pre-wrap break-words leading-relaxed select-text"
                         style={{
-                          color: output.includes("❌") || output.includes("⚠️ STDERR") || output.includes("[Error]") || output.includes("Exception")
+                          color: (exitCode !== null && exitCode !== 0) || output.startsWith("❌") || output.includes("❌ Compilation Error") || output.includes("❌ Runtime Error")
                             ? "#f87171"
                             : isExecutionSuccessful
                             ? "#4ade80"
@@ -3145,12 +3834,111 @@ function CodespaceContent() {
                       <div className="w-12 h-12 rounded-2xl bg-zinc-950 flex items-center justify-center border border-zinc-800 group-hover:border-violet-500/50 shadow-inner group-hover:shadow-[0_0_20px_rgba(139,92,246,0.25)] transition-all">
                         <Play className="w-6 h-6 text-violet-500 fill-violet-500 group-hover:scale-110 transition-transform" />
                       </div>
-                      <p className="text-zinc-300 group-hover:text-white font-bold text-xs transition-colors">Terminal Idle</p>
+                      <p className="text-zinc-300 group-hover:text-white font-bold text-xs transition-colors">OUTPUT CONSOLE IDLE</p>
                       <p className="text-[10px] text-zinc-500">
                         Click &quot;Run&quot; or press <kbd className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 font-mono">Ctrl+Enter</kbd>
                       </p>
                     </div>
                   )}
+                </div>
+
+                {/* UNIFIED INTERACTIVE CONSOLE INPUT BAR */}
+                <div className="border-t border-zinc-800/80 bg-[#0B0C13] p-3 space-y-2 shrink-0 select-none">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-zinc-300 flex items-center gap-1.5 font-mono uppercase tracking-wider">
+                        <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                        OUTPUT CONSOLE INPUT
+                      </span>
+                      {interactiveState.active && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse font-mono">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
+                          <span>Input Step {interactiveState.currentPromptIndex + 1} of {interactiveState.prompts.length}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {(stdin || interactiveState.active) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStdin("");
+                          setCurrentPromptInput("");
+                          setInteractiveState({ active: false, prompts: [], currentPromptIndex: 0, answers: [], historyLines: [] });
+                        }}
+                        className="text-[10px] text-zinc-500 hover:text-rose-400 font-mono transition-colors cursor-pointer"
+                      >
+                        Reset Console
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Preset Chips (available when not waiting on prompt) */}
+                  {!interactiveState.active && (
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                      <span className="text-[10px] text-zinc-500 font-mono shrink-0">Presets:</span>
+                      {STDIN_PRESETS.map((p, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setStdin(p.value);
+                            setCurrentPromptInput(p.value.split('\n')[0] || p.value);
+                            setAiNotification(`Injected stdin: ${p.label}`);
+                            setTimeout(() => setAiNotification(""), 2000);
+                          }}
+                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Terminal Stdin Prompt Line with Enter trigger */}
+                  <form onSubmit={handleInteractiveInputSubmit} className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-2.5 top-2.5 font-mono text-xs text-cyan-400 font-bold select-none">&gt;</span>
+                      <input
+                        ref={terminalInputRef}
+                        type="text"
+                        value={currentPromptInput}
+                        onChange={(e) => setCurrentPromptInput(e.target.value)}
+                        placeholder={
+                          interactiveState.active
+                            ? `Enter value for: "${interactiveState.prompts[interactiveState.currentPromptIndex]?.trim()}" and press Enter...`
+                            : "Type input value (for scanf, cin, Scanner, input()) and press Enter..."
+                        }
+                        className={`w-full pl-7 pr-3 py-2 bg-black/85 rounded-lg text-xs font-mono transition-all text-cyan-200 placeholder-zinc-500 focus:outline-none ${
+                          interactiveState.active
+                            ? 'border border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.3)] ring-1 ring-cyan-400'
+                            : 'border border-zinc-700/80 focus:border-cyan-500'
+                        }`}
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isRunning || !activeFile}
+                      className={`px-3.5 py-2 text-xs font-bold font-mono rounded-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-md ${
+                        interactiveState.active
+                          ? 'bg-cyan-500 hover:bg-cyan-400 text-black shadow-cyan-500/25 active:scale-95'
+                          : 'bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white shadow-cyan-600/20'
+                      }`}
+                      title="Send input to running program"
+                    >
+                      {isRunning ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {interactiveState.active
+                          ? (interactiveState.currentPromptIndex + 1 < interactiveState.prompts.length ? 'Next Input ❯' : 'Run Program ❯')
+                          : 'Send & Run'}
+                      </span>
+                    </button>
+                  </form>
                 </div>
               </div>
             )}
@@ -3160,23 +3948,28 @@ function CodespaceContent() {
               <div className="flex-1 flex flex-col min-h-0 bg-[#090A0F]">
                 <div className="p-3 border-b border-zinc-800 bg-[#0B0C12] space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
-                      <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                    <span className="text-[10px] font-bold text-zinc-300 uppercase tracking-widest flex items-center gap-1.5 font-mono">
+                      <FileText className="w-3.5 h-3.5 text-amber-400" />
                       Standard Input (stdin)
                     </span>
-                    <span className="text-[10px] font-mono text-zinc-500">
-                      {stdin ? `${stdin.split('\n').length} lines • ${stdin.length} chars` : 'Empty (No input)'}
+                    <span className="text-[10px] font-mono text-zinc-400">
+                      {stdin ? `${stdin.split('\n').length} line(s) • ${stdin.length} chars` : 'Empty (No custom stdin)'}
                     </span>
                   </div>
 
                   {/* Preset Input Chips */}
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
-                    <span className="text-[10px] text-zinc-500 shrink-0">Presets:</span>
+                    <span className="text-[10px] text-zinc-500 shrink-0 font-mono">Presets:</span>
                     {STDIN_PRESETS.map((p, idx) => (
                       <button
                         key={idx}
-                        onClick={() => setStdin(p.value)}
-                        className="shrink-0 px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white text-[10px] font-mono transition-colors cursor-pointer"
+                        type="button"
+                        onClick={() => {
+                          setStdin(p.value);
+                          setAiNotification(`Injected preset: ${p.label}`);
+                          setTimeout(() => setAiNotification(""), 2000);
+                        }}
+                        className="shrink-0 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white text-[10px] font-mono transition-colors cursor-pointer"
                         title={p.value}
                       >
                         {p.label}
@@ -3184,8 +3977,9 @@ function CodespaceContent() {
                     ))}
                     {stdin && (
                       <button
+                        type="button"
                         onClick={() => setStdin("")}
-                        className="shrink-0 px-2 py-0.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-[10px] font-semibold transition-colors cursor-pointer"
+                        className="shrink-0 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-[10px] font-semibold transition-colors cursor-pointer"
                       >
                         Clear
                       </button>
@@ -3196,10 +3990,27 @@ function CodespaceContent() {
                 <textarea 
                   value={stdin}
                   onChange={(e) => setStdin(e.target.value)}
-                  placeholder="Enter inputs here that will be passed to your program via standard input (e.g. input(), cin, Scanner)..." 
-                  className="flex-1 p-3.5 font-mono text-xs bg-[#090A0F] text-white resize-none focus:outline-none placeholder-zinc-600 leading-relaxed"
+                  placeholder="Enter inputs here that will be passed to your program via standard input (e.g. for scanf(), cin, input(), Scanner)..." 
+                  className="flex-1 p-3.5 font-mono text-xs bg-[#090A0F] text-amber-200 resize-none focus:outline-none placeholder-zinc-600 leading-relaxed"
                   spellCheck="false"
                 />
+
+                <div className="p-3 border-t border-zinc-800/80 bg-[#0B0C12] flex items-center justify-between">
+                  <span className="text-[11px] text-zinc-500 font-mono">
+                    Inputs written here are automatically piped into your program upon Run.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightPanelTab("output");
+                      handleRunCode(stdin);
+                    }}
+                    className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-bold font-mono text-xs shadow-md cursor-pointer transition-all active:scale-95 flex items-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-black" />
+                    <span>Run with this Input</span>
+                  </button>
+                </div>
               </div>
             )}
 

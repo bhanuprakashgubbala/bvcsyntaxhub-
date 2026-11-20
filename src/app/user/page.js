@@ -20,18 +20,25 @@ export default function UserDashboard() {
     return "ST";
   };
 
+  const resolvedName = authUser?.fullName || authUser?.name || (typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-name') : '') || "Student";
+  const resolvedEmail = authUser?.email || (typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-email') : '') || "";
+  const resolvedRoll = authUser?.rollNumber || authUser?.studentId || (typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-roll') : '') || "";
+  const resolvedPhone = authUser?.phone || (typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-phone') : '') || "";
+
   const userData = {
-    name: authUser?.name || authUser?.fullName || "Student",
-    email: authUser?.email || "",
-    studentId: authUser?.studentId || authUser?.rollNumber || "",
-    branchName: authUser?.branchName || "Computer Science and Engineering",
+    name: resolvedName,
+    email: resolvedEmail,
+    studentId: resolvedRoll,
+    phone: resolvedPhone,
+    branchName: authUser?.branchName || "Computer Science & Engineering",
     branchShort: authUser?.branchShort || "CSE",
-    section: authUser?.section || "CSE-A",
+    studyingYear: authUser?.studyingYear || "II Year (2-2)",
+    section: authUser?.section || (typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-section') : '') || "CSE-A",
     department: authUser?.department || "Computer Science & Engineering",
-    batchYear: authUser?.batchYear || "2029",
+    batchYear: authUser?.batchYear || "2025-2026",
     organization: authUser?.organization || "BVCEC Odalarevu",
     points: authUser?.points ?? authUser?.totalPoints ?? 0,
-    initials: computeInitials(authUser?.name || authUser?.fullName, authUser?.email),
+    initials: computeInitials(resolvedName, resolvedEmail),
   };
 
   return (
@@ -51,10 +58,15 @@ export default function UserDashboard() {
             <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-emerald-500 border-4 border-zinc-900 rounded-full shadow-[0_0_8px_#10B981]"></div>
           </div>
           
-          <div className="flex-1 grid grid-cols-2 md:grid-cols-5 gap-y-4 gap-x-4">
+          <div className="flex-1 grid grid-cols-2 md:grid-cols-6 gap-y-4 gap-x-4">
             {/* Student Name & Badges */}
-            <div className="col-span-2 md:col-span-5">
-              <p className="text-xs text-zinc-400 mb-1 font-mono uppercase tracking-wider">Student Profile</p>
+            <div className="col-span-2 md:col-span-6">
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
+                <p className="text-xs text-zinc-400 font-mono uppercase tracking-wider">Official Student Profile</p>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+                  Institutional Identity Locked (Read-Only)
+                </span>
+              </div>
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h2 className="font-bold text-xl text-zinc-50 uppercase tracking-tight">
                   {userData.name}
@@ -63,29 +75,42 @@ export default function UserDashboard() {
                   {userData.branchShort}
                 </span>
                 <span className="px-2.5 py-0.5 bg-zinc-800 text-zinc-300 border border-zinc-700 rounded-full text-xs font-mono">
-                  Batch {userData.batchYear}
+                  {userData.studyingYear}
+                </span>
+                <span className="px-2.5 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 rounded-full text-xs font-mono">
+                  Section: {userData.section}
                 </span>
               </div>
             </div>
 
-            <div className="col-span-2 md:col-span-2">
-              <p className="text-xs text-zinc-400 mb-1 font-mono">Institutional Email</p>
-              <p className="font-semibold text-zinc-200 text-sm truncate font-mono" title={userData.email}>{userData.email}</p>
+            {/* 1. Register Number */}
+            <div className="col-span-1 md:col-span-2">
+              <p className="text-xs text-zinc-400 mb-1 font-mono">Register Number</p>
+              <p className="font-bold text-emerald-400 font-mono text-sm tracking-wide">{userData.studentId || "—"}</p>
             </div>
 
-            <div className="col-span-1 md:col-span-1">
-              <p className="text-xs text-zinc-400 mb-1 font-mono">Register No (ID)</p>
-              <p className="font-bold text-emerald-400 font-mono text-sm tracking-wide">{userData.studentId}</p>
+            {/* 2. College Email */}
+            <div className="col-span-1 md:col-span-2">
+              <p className="text-xs text-zinc-400 mb-1 font-mono">College Email</p>
+              <p className="font-semibold text-zinc-200 text-sm truncate font-mono" title={userData.email}>{userData.email || "—"}</p>
             </div>
 
-            <div className="col-span-1 md:col-span-1">
-              <p className="text-xs text-zinc-400 mb-1 font-mono">College / Campus</p>
-              <p className="font-semibold text-zinc-200 text-sm">{userData.organization}</p>
+            {/* 3. Phone Number */}
+            <div className="col-span-1 md:col-span-2">
+              <p className="text-xs text-zinc-400 mb-1 font-mono">Registered Phone</p>
+              <p className="font-semibold text-zinc-200 text-sm font-mono">{userData.phone || "—"}</p>
             </div>
 
-            <div className="col-span-2 md:col-span-1">
-              <p className="text-xs text-zinc-400 mb-1 font-mono">Department</p>
-              <p className="font-semibold text-zinc-200 text-sm truncate" title={userData.department}>{userData.department}</p>
+            {/* 4. Branch */}
+            <div className="col-span-1 md:col-span-3">
+              <p className="text-xs text-zinc-400 mb-1 font-mono">Branch</p>
+              <p className="font-semibold text-zinc-200 text-sm truncate" title={userData.branchName}>{userData.branchName}</p>
+            </div>
+
+            {/* 5. Studying Year */}
+            <div className="col-span-1 md:col-span-3">
+              <p className="text-xs text-zinc-400 mb-1 font-mono">Studying Year</p>
+              <p className="font-semibold text-zinc-200 text-sm">{userData.studyingYear}</p>
             </div>
           </div>
 

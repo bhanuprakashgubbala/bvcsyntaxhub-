@@ -35,6 +35,7 @@ export default function FacultyTasksPage() {
   // Form state
   const [formData, setFormData] = useState({
     allocationId: '',
+    assignToAllSections: false,
     title: '',
     experimentNumber: '01',
     description: '',
@@ -273,6 +274,21 @@ export default function FacultyTasksPage() {
     URL.revokeObjectURL(url);
   };
 
+  // Load Sample Template Directly into Form
+  const handleLoadSampleTemplate = () => {
+    setFormData(prev => ({
+      ...prev,
+      experimentNumber: "04",
+      title: "Implementation of Binary Search Algorithm",
+      language: "java",
+      maxMarks: "20",
+      aim: "To implement binary search algorithm on a sorted array and verify search operation.",
+      instructions: "1. Accept array size and elements.\n2. Ensure array is sorted.\n3. Implement divide and conquer binary search.\n4. Print found index or -1 if element is absent.",
+      starterCode: `import java.util.*;\n\npublic class Solution {\n    public static int binarySearch(int[] arr, int key) {\n        int low = 0, high = arr.length - 1;\n        while (low <= high) {\n            int mid = low + (high - low) / 2;\n            if (arr[mid] == key) return mid;\n            if (arr[mid] < key) low = mid + 1;\n            else high = mid - 1;\n        }\n        return -1;\n    }\n\n    public static void main(String[] args) {\n        int[] nums = {10, 20, 30, 40, 50};\n        int key = 30;\n        int result = binarySearch(nums, key);\n        System.out.println("Element found at index: " + result);\n    }\n}`
+    }));
+    setMessage({ type: 'success', text: 'Loaded sample lab manual: Experiment 04 (Binary Search Algorithm).' });
+  };
+
   const handleCreateTask = async (e) => {
     e.preventDefault();
     const facultyId = localStorage.getItem('bvcec-user-id');
@@ -292,29 +308,41 @@ export default function FacultyTasksPage() {
     setMessage(null);
 
     try {
-      const res = await fetch('/api/faculty/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          facultyId: facultyId || selectedAlloc.facultyId,
-          subjectId: selectedAlloc.subjectId,
-          sectionId: selectedAlloc.sectionId,
-          title: formData.title,
-          experimentNumber: formData.experimentNumber,
-          description: formData.description || formData.title,
-          aim: formData.aim || `To write and execute ${formData.title} in ${formData.language.toUpperCase()}.`,
-          instructions: formData.instructions || 'Execute the code cleanly, verify edge cases, and complete all observation sections.',
-          language: formData.language,
-          starterCode: formData.starterCode,
-          maxMarks: formData.maxMarks,
-          openTime: formData.openTime,
-          closeTime: formData.closeTime
-        })
-      });
+      const targetAllocs = formData.assignToAllSections
+        ? allocations.filter(a => a.subjectId === selectedAlloc.subjectId)
+        : [selectedAlloc];
 
-      const json = await res.json();
-      if (json.success) {
-        setMessage({ type: 'success', text: `Task "Experiment ${formData.experimentNumber}: ${formData.title}" published successfully!` });
+      let successCount = 0;
+      for (const alloc of targetAllocs) {
+        const res = await fetch('/api/faculty/tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            facultyId: facultyId || alloc.facultyId,
+            subjectId: alloc.subjectId,
+            sectionId: alloc.sectionId,
+            title: formData.title,
+            experimentNumber: formData.experimentNumber,
+            description: formData.description || formData.title,
+            aim: formData.aim || `To write and execute ${formData.title} in ${formData.language.toUpperCase()}.`,
+            instructions: formData.instructions || 'Execute the code cleanly, verify edge cases, and complete all observation sections.',
+            language: formData.language,
+            starterCode: formData.starterCode,
+            maxMarks: formData.maxMarks,
+            openTime: formData.openTime,
+            closeTime: formData.closeTime
+          })
+        });
+
+        const json = await res.json();
+        if (json.success) successCount++;
+      }
+
+      if (successCount > 0) {
+        setMessage({ 
+          type: 'success', 
+          text: `Task "Experiment ${formData.experimentNumber}: ${formData.title}" published to ${targetAllocs.map(a => a.section?.name).join(', ')} successfully!` 
+        });
         setFileParseSuccess(null);
         setFormData(prev => ({
           ...prev,
@@ -323,11 +351,12 @@ export default function FacultyTasksPage() {
           description: '',
           aim: '',
           instructions: '',
-          starterCode: ''
+          starterCode: '',
+          assignToAllSections: false
         }));
         loadData();
       } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to create task.' });
+        setMessage({ type: 'error', text: 'Failed to create task.' });
       }
     } catch (err) {
       setMessage({ type: 'error', text: 'Server error creating task.' });
@@ -390,15 +419,26 @@ export default function FacultyTasksPage() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-indigo-300 border border-indigo-500/30 text-xs font-semibold cursor-pointer transition-colors"
-            title="Download JSON/Text Template for Lab Tasks"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Sample Template</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLoadSampleTemplate}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 text-xs font-semibold cursor-pointer transition-colors shadow-sm"
+              title="Load Sample Experiment (Binary Search Algorithm) into Form"
+            >
+              <FileText className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Load Sample Manual</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-indigo-300 border border-indigo-500/30 text-xs font-semibold cursor-pointer transition-colors"
+              title="Download JSON/Text Template for Lab Tasks"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Sample Template</span>
+            </button>
+          </div>
         </div>
 
         {/* Dropzone Area */}
@@ -493,6 +533,25 @@ export default function FacultyTasksPage() {
                   </option>
                 ))}
               </select>
+
+              {(() => {
+                const currentAlloc = allocations.find(a => a.id === formData.allocationId);
+                const relatedAllocs = allocations.filter(a => a.subjectId === currentAlloc?.subjectId);
+                if (relatedAllocs.length > 1) {
+                  return (
+                    <label className="flex items-center gap-2 mt-2 text-[11px] text-indigo-300 cursor-pointer select-none font-medium">
+                      <input
+                        type="checkbox"
+                        checked={formData.assignToAllSections}
+                        onChange={(e) => setFormData({ ...formData, assignToAllSections: e.target.checked })}
+                        className="rounded border-zinc-700 text-indigo-600 focus:ring-0"
+                      />
+                      <span>Also assign to all my sections ({relatedAllocs.map(a => a.section?.name).join(', ')})</span>
+                    </label>
+                  );
+                }
+                return null;
+              })()}
             </div>
 
             <div>

@@ -59,13 +59,8 @@ export async function POST(req) {
         const parsedReport = updatedReport ? JSON.parse(updatedReport) : {};
         parsedReport.facultyEvaluation = {
           evaluator: 'FACULTY_MANUAL',
-          marksBreakdown: {
-            aim: marksBreakdown.aim !== undefined ? parseFloat(marksBreakdown.aim) : 2,
-            algorithm: marksBreakdown.algorithm !== undefined ? parseFloat(marksBreakdown.algorithm) : 3,
-            compilation: marksBreakdown.compilation !== undefined ? parseFloat(marksBreakdown.compilation) : 2,
-            execution: marksBreakdown.execution !== undefined ? parseFloat(marksBreakdown.execution) : 3,
-            total: finalMarks
-          },
+          marksBreakdown: marksBreakdown,
+          total: finalMarks,
           facultyId: validFacultyId,
           evaluatedAt: new Date().toISOString()
         };

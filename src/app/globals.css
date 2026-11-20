@@ -29,6 +29,18 @@
   }
 }
 
+/* Hide development-only overlays, indicators, and toasts in production */
+[data-nextjs-dialog-overlay],
+[data-nextjs-toast],
+nextjs-portal,
+#nextjs-dev-indicator,
+.nextjs-toast-errors-parent {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+
 /* Print Stylesheet for Official Academic Digital Observation Document */
 @media print {
   body {
@@ -49,3 +61,15 @@
     color: #000000 !important;
   }
 }
+
+/* Hide development-only overlays, indicators, and toasts in production */
+[data-nextjs-dialog-overlay],
+[data-nextjs-toast],
+nextjs-portal,
+#nextjs-dev-indicator,
+.nextjs-toast-errors-parent {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+

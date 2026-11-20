@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { 
   GraduationCap, 
   ArrowLeft, 
@@ -14,191 +14,126 @@ import {
   Play, 
   ExternalLink,
   Sparkles,
-  Share2
+  Share2,
+  RefreshCw
 } from "lucide-react";
 import Link from "next/link";
 import { Youtube } from "@/components/YoutubeIcon";
 
-const COURSES_DATA = [
-  {
-    id: "course-1",
-    title: "Advanced React 19 & Next.js Architecture",
-    instructor: "Bhanu Prakash",
-    duration: "4h 30m",
-    level: "Advanced",
-    category: "Full Stack Development",
-    lessons: [
-      { 
-        id: 1, 
-        title: "Server vs Client Components Deep-Dive", 
-        duration: "18 mins", 
-        youtubeId: "wm5gXB33950",
-        notes: "Learn how React Server Components (RSC) run entirely on the server, producing zero-bundle-size client packages and enabling secure database access without exposing credentials."
-      },
-      { 
-        id: 2, 
-        title: "Streaming with Suspense & Loading Boundaries", 
-        duration: "24 mins", 
-        youtubeId: "bMknfKXIFA8",
-        notes: "Master progressive SSR streaming using Suspense boundaries. Send instant skeleton chrome to the browser while heavy server queries stream in asynchronously."
-      },
-      { 
-        id: 3, 
-        title: "Server Actions & Optimistic Mutations", 
-        duration: "32 mins", 
-        youtubeId: "d5x0JCbQeDQ",
-        notes: "Eliminate repetitive boilerplate REST endpoints by writing native async Server Actions with useOptimistic and useActionState."
-      },
-      { 
-        id: 4, 
-        title: "Route Handlers & Edge Runtime Middleware", 
-        duration: "28 mins", 
-        youtubeId: "843nec-IvW0",
-        notes: "Implement high-performance Edge middleware for session token validation, geolocation routing, and rate limiting."
-      },
-      { 
-        id: 5, 
-        title: "Zero-Downtime Deployment & Caching", 
-        duration: "45 mins", 
-        youtubeId: "ZVnjOPwW4VY",
-        notes: "Architect production deployment pipelines with ISR (Incremental Static Regeneration), Docker containers, and edge reverse proxies."
-      },
-    ]
-  },
-  {
-    id: "course-2",
-    title: "Data Structures & Algorithmic Patterns",
-    instructor: "NextGen Labs Algorithms Team",
-    duration: "8h 15m",
-    level: "Intermediate",
-    category: "Competitive Programming",
-    lessons: [
-      { 
-        id: 1, 
-        title: "Two-Pointer and Sliding Window Masterclass", 
-        duration: "35 mins", 
-        youtubeId: "On03HWe2tZM",
-        notes: "Master linear array reductions from O(n²) to O(n) using dynamic sliding window techniques for subarray sum and substring problems."
-      },
-      { 
-        id: 2, 
-        title: "Fast and Slow Pointers (Floyd's Cycle Detection)", 
-        duration: "25 mins", 
-        youtubeId: "gBTe7lFR3vc",
-        notes: "Understand the mathematical proof behind Tortoise and Hare algorithm for detecting cycles in linked lists and arrays."
-      },
-      { 
-        id: 3, 
-        title: "Monotonic Stacks & Next Greater Element", 
-        duration: "40 mins", 
-        youtubeId: "Dq_ITV1KO3c",
-        notes: "Solve daily temperature, stock span, and largest rectangle in histogram problems using strictly increasing/decreasing monotonic stacks."
-      },
-      { 
-        id: 4, 
-        title: "Dynamic Programming: Memoization vs Tabulation", 
-        duration: "50 mins", 
-        youtubeId: "oBt53YbR9K3",
-        notes: "Comprehensive DP guide: Identifying overlapping subproblems, formulating state transition equations, and memory space optimization."
-      },
-    ]
-  },
-  {
-    id: "course-3",
-    title: "Cybersecurity & Web Exploitation",
-    instructor: "SecOps Core Group",
-    duration: "6h 00m",
-    level: "All Levels",
-    category: "Information Security",
-    lessons: [
-      { 
-        id: 1, 
-        title: "OWASP Top 10 Vulnerability Dissection", 
-        duration: "30 mins", 
-        youtubeId: "WnN6dbos5u8",
-        notes: "Comprehensive breakdown of the critical web application security risks including Broken Access Control, Cryptographic Failures, and Insecure Design."
-      },
-      { 
-        id: 2, 
-        title: "SQL Injection: Exploitation & Defense", 
-        duration: "42 mins", 
-        youtubeId: "ciNHn38EyRc",
-        notes: "Hands-on analysis of Union-based, Error-based, and Blind SQL injection with parameterized query remediation."
-      },
-      { 
-        id: 3, 
-        title: "Cross-Site Scripting (XSS) & CSP Hardening", 
-        duration: "38 mins", 
-        youtubeId: "EoaDgUgS6QA",
-        notes: "Differences between Stored, Reflected, and DOM-based XSS attacks with nonce-based Content Security Policy mitigations."
-      },
-      { 
-        id: 4, 
-        title: "JWT Token Security & Session Management", 
-        duration: "45 mins", 
-        youtubeId: "7Q17ubqL20A",
-        notes: "Preventing token theft, algorithm switching attacks, and implementing secure HttpOnly SameSite cookie sessions."
-      },
-    ]
-  },
-  {
-    id: "course-4",
-    title: "System Design & Distributed Architecture",
-    instructor: "Cloud Architecture Lead",
-    duration: "7h 20m",
-    level: "Advanced",
-    category: "System Design",
-    lessons: [
-      { 
-        id: 1, 
-        title: "System Design Fundamentals & Scalability", 
-        duration: "40 mins", 
-        youtubeId: "m8Icp_Cid5o",
-        notes: "Vertical vs horizontal scaling, load balancers (L4 vs L7), reverse proxies, and CDN caching strategies."
-      },
-      { 
-        id: 2, 
-        title: "Distributed Caching with Redis & Memcached", 
-        duration: "35 mins", 
-        youtubeId: "jgpVdJB2yKQ",
-        notes: "Cache eviction policies (LRU/LFU), Cache Aside, Write-Through, Write-Back, and cache stampede prevention."
-      },
-      { 
-        id: 3, 
-        title: "Database Sharding, Partitioning & Replication", 
-        duration: "45 mins", 
-        youtubeId: "5faMjKuB9bc",
-        notes: "Master-slave replication, consistent hashing for sharding keys, and managing cross-shard transactions."
-      },
-    ]
-  }
-];
-
 export default function CoursesPage() {
-  const [selectedCourse, setSelectedCourse] = useState(COURSES_DATA[0]);
-  const [activeLesson, setActiveLesson] = useState(COURSES_DATA[0].lessons[0]);
-  const [completedLessonsMap, setCompletedLessonsMap] = useState({
-    "course-1-1": true,
-    "course-1-2": true,
-    "course-2-1": true,
-  });
+  const [courses, setCourses] = useState([]);
+  const [selectedCourse, setSelectedCourse] = useState(null);
+  const [activeLesson, setActiveLesson] = useState(null);
+  const [completedLessonsMap, setCompletedLessonsMap] = useState({});
+  const [loading, setLoading] = useState(true);
 
-  const toggleLessonComplete = (lessonId) => {
-    const key = `${selectedCourse.id}-${lessonId}`;
-    setCompletedLessonsMap(prev => ({ ...prev, [key]: !prev[key] }));
+  // Load courses dynamically from API
+  const loadCourses = async () => {
+    try {
+      setLoading(true);
+      const studentId = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-id') || localStorage.getItem('nextgen-user-id') || '') : '';
+      const branch = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-branch') || '') : '';
+      const section = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-section') || '') : '';
+
+      const res = await fetch(`/api/learning-hub/content?module=courses&studentId=${encodeURIComponent(studentId)}&branch=${encodeURIComponent(branch)}&section=${encodeURIComponent(section)}`);
+      const data = await res.json();
+
+      if (data.success && data.courses?.courses?.length) {
+        const fetchedCourses = data.courses.courses;
+        setCourses(fetchedCourses);
+        const defaultCourse = fetchedCourses[0];
+        setSelectedCourse(defaultCourse);
+        if (defaultCourse.lessons?.length) {
+          setActiveLesson(defaultCourse.lessons[0]);
+        }
+
+        // Initialize completed lessons map from student progress
+        const progMap = {};
+        if (data.courses.studentProgress) {
+          Object.keys(data.courses.studentProgress).forEach(cId => {
+            const lessons = data.courses.studentProgress[cId] || [];
+            lessons.forEach(lId => {
+              progMap[`${cId}-${lId}`] = true;
+            });
+          });
+        }
+        setCompletedLessonsMap(progMap);
+      }
+    } catch (err) {
+      console.error('Error loading courses:', err);
+    } finally {
+      setLoading(false);
+    }
   };
+
+  useEffect(() => {
+    loadCourses();
+  }, []);
 
   const handleSelectCourse = (course) => {
     setSelectedCourse(course);
-    setActiveLesson(course.lessons[0]);
+    if (course.lessons?.length) {
+      setActiveLesson(course.lessons[0]);
+    }
   };
 
+  const toggleLessonComplete = async (lessonId) => {
+    if (!selectedCourse) return;
+    const key = `${selectedCourse.id}-${lessonId}`;
+    const willBeCompleted = !completedLessonsMap[key];
+
+    setCompletedLessonsMap(prev => ({
+      ...prev,
+      [key]: willBeCompleted
+    }));
+
+    // Post progress to API
+    const studentId = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-id') || localStorage.getItem('nextgen-user-id')) : null;
+    if (studentId) {
+      try {
+        await fetch('/api/learning-hub/progress', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: studentId,
+            type: 'course_lecture',
+            data: {
+              courseId: selectedCourse.id,
+              lessonId,
+              isCompleted: willBeCompleted
+            }
+          })
+        });
+      } catch (e) {
+        console.warn('Error recording course progress:', e);
+      }
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-3">
+        <RefreshCw className="w-8 h-8 text-red-500 animate-spin" />
+        <p className="text-xs text-zinc-400">Loading masterclass courses...</p>
+      </div>
+    );
+  }
+
+  if (!selectedCourse || !activeLesson) {
+    return (
+      <div className="p-12 text-center text-zinc-500">
+        No courses available at this time.
+      </div>
+    );
+  }
+
+  // Calculate progress metrics
   const completedCount = selectedCourse.lessons.filter(l => completedLessonsMap[`${selectedCourse.id}-${l.id}`]).length;
-  const progressPct = Math.round((completedCount / selectedCourse.lessons.length) * 100);
+  const progressPct = selectedCourse.lessons.length > 0 ? Math.round((completedCount / selectedCourse.lessons.length) * 100) : 0;
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      {/* Header */}
+      {/* Header matching Screenshot 6 */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <Link href="/user" className="p-2 bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-400 hover:text-zinc-50 hover:bg-zinc-800 transition-colors">
@@ -213,19 +148,19 @@ export default function CoursesPage() {
           </div>
         </div>
 
-        {/* Course Category Badge */}
+        {/* Course Category Badge matching Screenshot 6 */}
         <div className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-300 flex items-center gap-2">
           <Sparkles className="w-3.5 h-3.5 text-amber-400" />
           <span>Active Course: <strong className="text-zinc-100">{selectedCourse.category}</strong></span>
         </div>
       </div>
 
-      {/* Course Selector Cards Carousel/Grid */}
+      {/* Course Selector Cards Carousel/Grid matching Screenshot 6 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {COURSES_DATA.map((course) => {
+        {courses.map((course) => {
           const isSelected = selectedCourse.id === course.id;
-          const courseCompletedCount = course.lessons.filter(l => completedLessonsMap[`${course.id}-${l.id}`]).length;
-          const coursePct = Math.round((courseCompletedCount / course.lessons.length) * 100);
+          const courseCompletedCount = (course.lessons || []).filter(l => completedLessonsMap[`${course.id}-${l.id}`]).length;
+          const coursePct = course.lessons?.length > 0 ? Math.round((courseCompletedCount / course.lessons.length) * 100) : 0;
 
           return (
             <div
@@ -248,7 +183,7 @@ export default function CoursesPage() {
 
               <div>
                 <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 mb-1">
-                  <span>{courseCompletedCount}/{course.lessons.length} Lessons</span>
+                  <span>{courseCompletedCount}/{course.lessons?.length || 0} Lessons</span>
                   <span>{coursePct}%</span>
                 </div>
                 <div className="w-full bg-zinc-950 h-1.5 rounded-full overflow-hidden border border-zinc-800">
@@ -263,16 +198,15 @@ export default function CoursesPage() {
         })}
       </div>
 
-      {/* Main Video Theatre & Lesson Syllabus */}
+      {/* Main Video Theatre & Lesson Syllabus matching Screenshot 6 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left: Embedded YouTube Player & Lesson Notes (2 cols) */}
         <div className="lg:col-span-2 space-y-4">
-          {/* 16:9 Responsive Video Player Box */}
           <div className="w-full bg-black border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl relative aspect-video">
             <iframe
-              key={activeLesson.youtubeId}
+              key={activeLesson.youtubeId || activeLesson.id}
               className="w-full h-full"
-              src={`https://www.youtube.com/embed/${activeLesson.youtubeId}?autoplay=1&rel=0&modestbranding=1`}
+              src={`https://www.youtube.com/embed/${activeLesson.youtubeId || 'ZVnjOPwW4VY'}?autoplay=1&rel=0&modestbranding=1`}
               title={activeLesson.title}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
               allowFullScreen
@@ -308,18 +242,20 @@ export default function CoursesPage() {
             </div>
 
             {/* Lecture Notes */}
-            <div>
-              <h4 className="font-bold text-zinc-100 text-xs uppercase tracking-wider mb-2 flex items-center gap-1.5 font-mono">
-                <BookOpen className="w-3.5 h-3.5 text-red-400" /> Lecture Key Concepts & Engineering Notes:
-              </h4>
-              <p className="text-xs text-zinc-300 leading-relaxed bg-zinc-950/70 p-4 rounded-xl border border-zinc-800/80">
-                {activeLesson.notes}
-              </p>
-            </div>
+            {activeLesson.notes && (
+              <div>
+                <h4 className="font-bold text-zinc-100 text-xs uppercase tracking-wider mb-2 flex items-center gap-1.5 font-mono">
+                  <BookOpen className="w-3.5 h-3.5 text-red-400" /> Lecture Key Concepts & Engineering Notes:
+                </h4>
+                <p className="text-xs text-zinc-300 leading-relaxed bg-zinc-950/70 p-4 rounded-xl border border-zinc-800/80">
+                  {activeLesson.notes}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right: Course Syllabus & Video Selector Drawer */}
+        {/* Right: Course Curriculum matching Screenshot 6 */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 flex flex-col justify-between space-y-6">
           <div>
             <div className="flex items-center justify-between pb-4 mb-4 border-b border-zinc-800">
@@ -333,9 +269,9 @@ export default function CoursesPage() {
               </div>
             </div>
 
-            {/* Lessons List */}
-            <div className="space-y-2">
-              {selectedCourse.lessons.map((lesson, idx) => {
+            {/* Lessons List matching Screenshot 6 */}
+            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+              {selectedCourse.lessons.map((lesson) => {
                 const isCurrent = activeLesson.id === lesson.id;
                 const isCompleted = completedLessonsMap[`${selectedCourse.id}-${lesson.id}`];
 
@@ -349,50 +285,45 @@ export default function CoursesPage() {
                         : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
-                        isCompleted 
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
-                          : isCurrent
-                          ? 'bg-red-500 text-white'
-                          : 'bg-zinc-900 text-zinc-400 border border-zinc-700'
-                      }`}>
-                        {isCompleted ? "✓" : idx + 1}
-                      </div>
+                    <div className="flex items-center gap-3 min-w-0 pr-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleLessonComplete(lesson.id);
+                        }}
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center border transition-colors shrink-0 ${
+                          isCompleted
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-600 hover:border-zinc-500'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      </button>
                       <div className="min-w-0">
-                        <p className={`text-xs font-semibold truncate ${isCurrent ? 'text-zinc-50' : 'text-zinc-300'}`}>
+                        <p className={`text-xs font-semibold truncate ${isCurrent ? 'text-white' : 'text-zinc-200'}`}>
                           {lesson.title}
                         </p>
                         <span className="text-[10px] text-zinc-500 font-mono flex items-center gap-1 mt-0.5">
-                          <Clock className="w-3 h-3" /> {lesson.duration}
+                          <Clock className="w-2.5 h-2.5" /> {lesson.duration}
                         </span>
                       </div>
                     </div>
 
-                    <Play className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-red-400 fill-red-400' : 'text-zinc-600'}`} />
+                    <div className="shrink-0">
+                      {isCurrent ? (
+                        <div className="w-7 h-7 rounded-lg bg-red-500 flex items-center justify-center text-white shadow-md">
+                          <Play className="w-3 h-3 fill-white" />
+                        </div>
+                      ) : (
+                        <div className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 hover:text-zinc-300">
+                          <Play className="w-3 h-3" />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })}
             </div>
-          </div>
-
-          {/* Quick Practice Link */}
-          <div className="pt-4 border-t border-zinc-800 space-y-2">
-            <Link
-              href="/user/codearena"
-              className="w-full flex items-center justify-center gap-2 py-2.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 rounded-xl text-xs font-semibold transition-colors"
-            >
-              <span>Practice in CodeArena</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
-
-            <Link
-              href="/user/practice"
-              className="w-full flex items-center justify-center gap-2 py-2.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 rounded-xl text-xs font-semibold transition-colors"
-            >
-              <span>Solve MCQ Drills</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
           </div>
         </div>
       </div>

@@ -36,8 +36,8 @@ export async function POST(req) {
       );
     }
 
-    // STRICT INSTITUTIONAL POLICY: Must be @bvcgroup.in or @nextgenlabs.co
-    if (!normalizedEmail.endsWith('@bvcgroup.in') && !normalizedEmail.endsWith('@nextgenlabs.co')) {
+    // STRICT INSTITUTIONAL POLICY: Must be @bvcgroup.in
+    if (!normalizedEmail.endsWith('@bvcgroup.in')) {
       return NextResponse.json(
         {
           success: false,

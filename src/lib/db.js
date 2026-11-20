@@ -1,69 +1,116 @@
 import { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 
 /**
- * Resolves the appropriate database URL depending on runtime environment:
- * 1. External Cloud Database (Supabase, Neon, PostgreSQL) if DATABASE_URL is set.
- * 2. Serverless Runtime (Netlify, AWS Lambda, Vercel): copies bundled dev.db to writable /tmp/dev.db.
- * 3. Local Development: connects directly to ./prisma/dev.db.
+ * Resolves the database connection URL using an explicit, fail-closed policy:
+ * 
+ * 1. Netlify Production Runtime (NETLIFY=true):
+ *    - Strictly requires a valid PostgreSQL connection string in DATABASE_URL.
+ *    - Never silently falls back to SQLite in production.
+ *    - Hard fails if DATABASE_URL is missing, invalid, or starts with 'file:'.
+ * 
+ * 2. Remote Staging Override (Local machine connecting to staging PostgreSQL):
+ *    - Strictly requires BOTH `APP_ENV=staging` AND `ALLOW_STAGING_DB=true`.
+ *    - Validates that the staging connection string is not a production database.
+ * 
+ * 3. Local Development (Default):
+ *    - Strictly binds to local offline SQLite (file:./prisma/dev.db).
+ *    - Hard blocks if any remote PostgreSQL DATABASE_URL is present without explicit staging flags,
+ *      preventing any accidental local connection to a production database.
  */
 function resolveDatabaseUrl() {
-  // If an external cloud database URL is configured in environment
-  if (process.env.DATABASE_URL && !process.env.DATABASE_URL.startsWith('file:')) {
-    return process.env.DATABASE_URL;
-  }
-
-  // Detect serverless environment (Netlify, AWS Lambda, Vercel)
-  const isServerless = Boolean(
-    process.env.NETLIFY ||
-    process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.LAMBDA_TASK_ROOT ||
-    process.env.VERCEL
+  const isNetlify = process.env.NETLIFY === 'true';
+  const isStagingAuthorized = (
+    process.env.APP_ENV === 'staging' && 
+    process.env.ALLOW_STAGING_DB === 'true'
   );
 
-  if (isServerless) {
-    const tmpDbPath = path.join(os.tmpdir(), 'dev.db');
+  // -------------------------------------------------------------------------
+  // 1. NETLIFY PRODUCTION RUNTIME (FAIL-CLOSED)
+  // -------------------------------------------------------------------------
+  if (isNetlify) {
+    const prodUrl = process.env.DATABASE_URL;
 
-    // Possible bundled source paths in serverless distributions
-    const p1 = path.join(process.cwd(), 'prisma', 'dev.db');
-    const p2 = path.join('/var/task', 'prisma', 'dev.db');
-    const p3 = path.join(process.cwd(), 'dev.db');
-    const p4 = path.join('/var/task', 'dev.db');
-
-    let sourceDb = null;
-    if (fs.existsSync(/*turbopackIgnore: true*/ p1)) {
-      sourceDb = p1;
-    } else if (fs.existsSync(/*turbopackIgnore: true*/ p2)) {
-      sourceDb = p2;
-    } else if (fs.existsSync(/*turbopackIgnore: true*/ p3)) {
-      sourceDb = p3;
-    } else if (fs.existsSync(/*turbopackIgnore: true*/ p4)) {
-      sourceDb = p4;
+    if (!prodUrl || (!prodUrl.startsWith('postgresql://') && !prodUrl.startsWith('postgres://'))) {
+      throw new Error(
+        "[FATAL CONFIGURATION ERROR] Netlify production requires a valid PostgreSQL connection string in DATABASE_URL. " +
+        "Fallback to SQLite in production is strictly disabled to prevent ephemeral data loss."
+      );
     }
 
-    if (sourceDb) {
-      try {
-        const needsCopy = !fs.existsSync(/*turbopackIgnore: true*/ tmpDbPath) || fs.statSync(/*turbopackIgnore: true*/ tmpDbPath).size === 0;
-        if (needsCopy) {
-          fs.copyFileSync(sourceDb, tmpDbPath);
-          console.log(`[DB] Successfully mounted SQLite database at writable path: ${tmpDbPath} (from ${sourceDb})`);
-        }
-        return `file:${tmpDbPath}`;
-      } catch (err) {
-        console.warn(`[DB] Error mounting SQLite db in /tmp:`, err);
-        return `file:${sourceDb}`;
-      }
-    } else {
-      console.warn(`[DB] Bundled dev.db not located. Falling back to target: ${tmpDbPath}`);
-      return `file:${tmpDbPath}`;
+    if (prodUrl.startsWith('file:')) {
+      throw new Error(
+        "[SECURITY VIOLATION] SQLite file URL detected in Netlify production! " +
+        "Production runtime requires persistent PostgreSQL storage."
+      );
     }
+
+    return prodUrl;
   }
 
-  // Local development / dedicated server
-  const localDb = path.resolve(process.cwd(), 'prisma', 'dev.db');
-  return `file:${localDb}`;
+  // -------------------------------------------------------------------------
+  // 2. REMOTE STAGING OVERRIDE (EXPLICIT DUAL OPT-IN ONLY)
+  // -------------------------------------------------------------------------
+  if (isStagingAuthorized) {
+    const stagingUrl = process.env.STAGING_DATABASE_URL || process.env.DATABASE_URL;
+
+    if (!stagingUrl || (!stagingUrl.startsWith('postgresql://') && !stagingUrl.startsWith('postgres://'))) {
+      throw new Error(
+        "[STAGING CONFIGURATION ERROR] Remote staging requires a valid PostgreSQL connection string in STAGING_DATABASE_URL."
+      );
+    }
+
+    // Safety guard: prevent pointing staging to a production database URL
+    if (stagingUrl.toLowerCase().includes('prod') && !stagingUrl.toLowerCase().includes('staging')) {
+      throw new Error(
+        "[CRITICAL SECURITY BLOCK] The staging URL appears to reference a production database! Connection rejected."
+      );
+    }
+
+    console.warn("⚠️  [NOTICE] Connected to remote PostgreSQL STAGING database.");
+    return stagingUrl;
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. LOCAL DEVELOPMENT (DEFAULT) - STRICT OFFLINE SQLITE
+  // -------------------------------------------------------------------------
+  const rawUrl = process.env.DATABASE_URL;
+  if (rawUrl && (rawUrl.startsWith('postgresql://') || rawUrl.startsWith('postgres://'))) {
+    throw new Error(
+      "[SECURITY SHIELD TRIGGERED] A remote PostgreSQL DATABASE_URL was detected during local execution, " +
+      "but local development is strictly restricted to local SQLite (file:./prisma/dev.db) to protect remote databases.\n" +
+      "-> To develop locally with SQLite (default): Remove or unset DATABASE_URL.\n" +
+      "-> To connect to remote staging intentionally: Set BOTH APP_ENV=staging and ALLOW_STAGING_DB=true with STAGING_DATABASE_URL."
+    );
+  }
+
+  const baseDir = typeof __dirname !== 'undefined' ? __dirname : process.cwd();
+
+  // Resolve local SQLite dev.db path across workspace locations
+  const candidates = [
+    path.join(process.cwd(), 'prisma', 'dev.db'),
+    path.join(process.cwd(), 'CODEX_SYSTEM', 'codex-system', 'prisma', 'dev.db'),
+    path.join(baseDir, '..', '..', 'prisma', 'dev.db'),
+    path.join(baseDir, '..', 'prisma', 'dev.db'),
+    path.join(baseDir, 'prisma', 'dev.db')
+  ];
+
+  let localDb = null;
+  for (const c of candidates) {
+    try {
+      if (c && fs.existsSync(/*turbopackIgnore: true*/ c)) {
+        localDb = c;
+        break;
+      }
+    } catch {}
+  }
+
+  if (!localDb) {
+    localDb = path.resolve(process.cwd(), 'prisma', 'dev.db');
+  }
+
+  return `file:${localDb.replace(/\\/g, '/')}`;
 }
 
 const globalForPrisma = globalThis;

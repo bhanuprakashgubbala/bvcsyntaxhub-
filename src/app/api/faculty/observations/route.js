@@ -15,18 +15,59 @@ export async function GET(req) {
       return NextResponse.json({ success: false, error: 'Faculty ID is required' }, { status: 400 });
     }
 
-    // Match observations where task was created by this faculty, or directly assigned
+    // Resolve faculty user to support employeeId or email
+    const facultyUser = await db.user.findFirst({
+      where: {
+        OR: [
+          { id: facultyId },
+          { employeeId: facultyId },
+          { email: facultyId }
+        ]
+      }
+    });
+
+    const targetFacultyId = facultyUser ? facultyUser.id : facultyId;
+
+    // Match observations where task was created by this faculty, directly assigned, or allocated
     const tasks = await db.task.findMany({
-      where: { facultyId },
+      where: {
+        OR: [
+          { facultyId: targetFacultyId },
+          { facultyId }
+        ]
+      },
       select: { id: true }
     });
     const taskIds = tasks.map(t => t.id);
 
+    const allocations = await db.facultyAllocation.findMany({
+      where: {
+        OR: [
+          { facultyId: targetFacultyId },
+          { facultyId }
+        ]
+      },
+      select: { subjectId: true, sectionId: true }
+    });
+
+    const allocConditions = allocations.map(a => ({
+      subjectId: a.subjectId,
+      sectionId: a.sectionId
+    }));
+
+    const orConditions = [
+      { facultyId: targetFacultyId },
+      { facultyId }
+    ];
+    if (taskIds.length > 0) {
+      orConditions.push({ taskId: { in: taskIds } });
+    }
+    if (allocConditions.length > 0) {
+      orConditions.push(...allocConditions);
+    }
+
     const where = {
-      OR: [
-        { taskId: { in: taskIds } },
-        { facultyId: facultyId }
-      ],
+      OR: orConditions,
       ...(status && status !== 'ALL' ? { status } : {}),
       ...(sectionId ? { sectionId } : {}),
       ...(subjectId ? { subjectId } : {})

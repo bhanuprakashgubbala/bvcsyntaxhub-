@@ -18,12 +18,40 @@ import {
   Clock,
   Send,
   Check,
-  AlertCircle
+  AlertCircle,
+  Video,
+  Lock,
+  Unlock,
+  ChevronRight,
+  ShieldCheck
 } from "lucide-react";
 import Link from "next/link";
 
 export default function LSRWPage() {
-  const [activeTab, setActiveTab] = useState("listening"); // 'listening' | 'speaking' | 'reading' | 'writing'
+  const [activeTab, setActiveTab] = useState("listening"); // 'listening' | 'speaking' | 'reading' | 'writing' | 'video'
+
+  // ================= HOD CUSTOM VIDEO-FIRST TRAINING STATES =================
+  const [customVideoData, setCustomVideoData] = useState(null);
+  const [hasStartedVideo, setHasStartedVideo] = useState(false);
+  const [isVideoFinished, setIsVideoFinished] = useState(false);
+  const [testAnswers, setTestAnswers] = useState({});
+  const [testSubmitted, setTestSubmitted] = useState(false);
+  const [testScore, setTestScore] = useState(0);
+  const [studentSection, setStudentSection] = useState("");
+
+  useEffect(() => {
+    const sec = (typeof window !== "undefined" ? localStorage.getItem("bvcec-user-section") : "") || "I-CSE-A";
+    setStudentSection(sec);
+
+    fetch(`/api/student/customization?section=${encodeURIComponent(sec)}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && data.videoTraining) {
+          setCustomVideoData(data.videoTraining);
+        }
+      })
+      .catch(e => console.warn("Failed to load student customization:", e));
+  }, []);
 
   // ================= LISTENING MODULE STATES =================
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -229,8 +257,9 @@ export default function LSRWPage() {
       </div>
 
       {/* Module Selector Tabs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
         {[
+          { key: "video", name: "HOD Video Training", icon: Video, color: "violet", highlight: true },
           { key: "listening", name: "Listening Lab", icon: Headphones, color: "violet" },
           { key: "speaking", name: "Speaking & Fluency", icon: Mic, color: "emerald" },
           { key: "reading", name: "Speed Reading", icon: BookOpen, color: "cyan" },
@@ -242,25 +271,239 @@ export default function LSRWPage() {
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3.5 ${
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
                 isActive
-                  ? 'bg-zinc-900 border-violet-500 shadow-[0_0_20px_rgba(139,92,246,0.15)] ring-1 ring-violet-500'
+                  ? 'bg-zinc-900 border-violet-500 shadow-[0_0_20px_rgba(139,92,246,0.2)] ring-1 ring-violet-500'
                   : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
               }`}
             >
-              <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 isActive ? 'bg-violet-600 text-white' : 'bg-zinc-900 text-zinc-400'
               }`}>
-                <Icon className="w-5 h-5" />
+                <Icon className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className={`text-sm font-bold ${isActive ? 'text-zinc-50' : 'text-zinc-300'}`}>{tab.name}</h3>
-                <p className="text-[11px] text-zinc-500 font-medium">Practice Module</p>
+              <div className="min-w-0">
+                <h3 className={`text-xs font-bold truncate ${isActive ? 'text-zinc-50' : 'text-zinc-300'}`}>{tab.name}</h3>
+                <p className="text-[10px] text-zinc-500 font-medium">
+                  {tab.highlight ? 'Section Assigned' : 'Practice'}
+                </p>
               </div>
             </button>
           );
         })}
       </div>
+
+      {/* ========================================================================= */}
+      {/* 0. HOD VIDEO TRAINING & SEQUENTIAL ASSESSMENT MODULE                     */}
+      {/* ========================================================================= */}
+      {activeTab === "video" && (
+        <div className="space-y-6">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 md:p-8 space-y-6">
+            
+            {/* Header with Department Badge */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-800">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-violet-500/20 text-violet-300 border border-violet-500/40 font-mono">
+                    HOD Custom Section Curriculum
+                  </span>
+                  <span className="text-xs text-zinc-500">•</span>
+                  <span className="text-xs text-emerald-400 font-mono font-semibold">
+                    Target Section: {studentSection}
+                  </span>
+                </div>
+                <h2 className="text-xl font-bold text-white">
+                  {customVideoData?.title || "Full Stack Web Architecture & Systems Masterclass"}
+                </h2>
+                <p className="text-xs text-zinc-400 mt-1">
+                  {customVideoData?.instructions || "Watch the entire video lecture first. Acknowledge completion to unlock the sequential test questions."}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {isVideoFinished ? (
+                  <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Test Unlocked</span>
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-300 text-xs font-bold">
+                    <Lock className="w-4 h-4 text-amber-400" />
+                    <span>Test Locked Until Video Finishes</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Video Player */}
+            <div className="space-y-4">
+              <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-zinc-800 shadow-2xl relative">
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${customVideoData?.youtubeId || "ZVnjOPwW4VY"}?rel=0&enablejsapi=1`}
+                  title="HOD Assigned Training Video"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="w-full h-full border-0"
+                />
+              </div>
+
+              {/* Video Actions */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="text-xs text-zinc-300 flex items-center gap-2">
+                  <Video className="w-4 h-4 text-violet-400 shrink-0" />
+                  <span>
+                    {!hasStartedVideo 
+                      ? "Click 'Start Video' below to begin watching." 
+                      : !isVideoFinished 
+                        ? "Currently watching lecture. Mark completed once done to reveal test questions." 
+                        : "Video lecture completed. Scroll down to answer test questions."}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {!hasStartedVideo ? (
+                    <button
+                      type="button"
+                      onClick={() => setHasStartedVideo(true)}
+                      className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-violet-600/30 cursor-pointer transition-all"
+                    >
+                      <Play className="w-4 h-4 fill-white" />
+                      <span>Start Video Training</span>
+                    </button>
+                  ) : !isVideoFinished ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsVideoFinished(true)}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/30 cursor-pointer transition-all"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>I Have Finished Watching Video</span>
+                    </button>
+                  ) : (
+                    <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Video Verified</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Test Questions Section (Locked until video finished) */}
+            <div className="pt-4 border-t border-zinc-800 space-y-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    {isVideoFinished ? <Unlock className="w-4 h-4 text-emerald-400" /> : <Lock className="w-4 h-4 text-amber-400" />}
+                    Sequential Assessment Test
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    {isVideoFinished 
+                      ? "Answer the questions below based on the video lecture and submit for grading." 
+                      : "This assessment is locked. You must complete the video training first."}
+                  </p>
+                </div>
+
+                {testSubmitted && (
+                  <div className="px-3.5 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/50 text-emerald-300 font-mono text-xs font-bold">
+                    Score: {testScore} Points
+                  </div>
+                )}
+              </div>
+
+              {isVideoFinished ? (
+                <div className="space-y-6">
+                  {(customVideoData?.questions || []).map((q, idx) => (
+                    <div key={q.id || idx} className="p-5 rounded-2xl bg-zinc-950/80 border border-zinc-800 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-6 h-6 rounded-lg bg-violet-600/30 text-violet-300 text-xs font-bold flex items-center justify-center font-mono">
+                            {idx + 1}
+                          </span>
+                          <h4 className="text-sm font-bold text-zinc-100">{q.question}</h4>
+                        </div>
+                        <span className="text-[10px] font-mono text-zinc-400 px-2 py-0.5 rounded bg-zinc-800">
+                          {q.points || 5} pts
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                        {q.options.map((opt, optIdx) => {
+                          const isSelected = testAnswers[q.id || idx] === optIdx;
+                          const isCorrect = q.correctOption === optIdx;
+                          return (
+                            <button
+                              key={optIdx}
+                              type="button"
+                              disabled={testSubmitted}
+                              onClick={() => setTestAnswers(prev => ({ ...prev, [q.id || idx]: optIdx }))}
+                              className={`p-3 rounded-xl border text-left transition-all flex items-center gap-3 cursor-pointer ${
+                                testSubmitted
+                                  ? isCorrect
+                                    ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-200 font-bold'
+                                    : isSelected
+                                      ? 'bg-rose-950/60 border-rose-500/60 text-rose-200'
+                                      : 'bg-zinc-900/60 border-zinc-800 text-zinc-500'
+                                  : isSelected
+                                    ? 'bg-violet-950/60 border-violet-500 text-white ring-1 ring-violet-500'
+                                    : 'bg-zinc-900/60 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                              }`}
+                            >
+                              <span className={`w-5 h-5 rounded-md text-[10px] flex items-center justify-center font-bold font-mono ${
+                                isSelected ? 'bg-violet-600 text-white' : 'bg-zinc-800 text-zinc-400'
+                              }`}>
+                                {String.fromCharCode(65 + optIdx)}
+                              </span>
+                              <span className="text-xs">{opt}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+
+                  {!testSubmitted ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        let total = 0;
+                        (customVideoData?.questions || []).forEach((q, idx) => {
+                          if (testAnswers[q.id || idx] === q.correctOption) {
+                            total += (q.points || 5);
+                          }
+                        });
+                        setTestScore(total);
+                        setTestSubmitted(true);
+                      }}
+                      disabled={(customVideoData?.questions || []).length === 0}
+                      className="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs tracking-wider transition-all shadow-lg shadow-violet-600/30 flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Submit Video Assessment</span>
+                    </button>
+                  ) : (
+                    <div className="p-5 rounded-2xl bg-emerald-950/40 border border-emerald-500/40 text-center space-y-2">
+                      <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+                      <h4 className="text-base font-bold text-white">Assessment Evaluated!</h4>
+                      <p className="text-xs text-zinc-300">
+                        You scored <strong className="text-emerald-400 font-mono text-sm">{testScore} points</strong> on this HOD section training.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-8 rounded-2xl bg-zinc-950/40 border border-dashed border-zinc-800 text-center space-y-2">
+                  <Lock className="w-8 h-8 text-zinc-600 mx-auto" />
+                  <p className="text-xs text-zinc-400 font-medium">
+                    Questions will automatically unlock once you click 'Start Video Training' and complete watching the lecture above.
+                  </p>
+                </div>
+              )}
+            </div>
+
+          </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* 1. LISTENING MODULE                                                       */}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { 
   Target, 
   ArrowLeft, 
@@ -15,109 +15,24 @@ import {
   ChevronRight,
   RotateCcw,
   Sparkles,
-  X
+  X,
+  RefreshCw
 } from "lucide-react";
 import Link from "next/link";
 import { Youtube } from "@/components/YoutubeIcon";
 
-const PRACTICE_TOPICS = [
-  {
-    id: "ds",
-    title: "Data Structures",
-    icon: Database,
-    color: "violet",
-    youtubeId: "RBSGKlAvoiM",
-    videoTitle: "Data Structures & Algorithms - Full Computer Science Course",
-    questions: [
-      {
-        q: "Which data structure uses LIFO (Last-In First-Out)?",
-        options: ["Queue", "Stack", "Array", "Linked List"],
-        correct: 1,
-        explanation: "Stacks operate on Last-In First-Out. The most recently pushed item is popped first."
-      },
-      {
-        q: "What is the worst-case lookup time in an unbalanced Binary Search Tree?",
-        options: ["O(1)", "O(log n)", "O(n)", "O(n²)"],
-        correct: 2,
-        explanation: "When skewed into a linked list line, BST search degrades to O(n)."
-      },
-      {
-        q: "Which hashing collision resolution technique uses linked lists for identical hash buckets?",
-        options: ["Open Addressing", "Separate Chaining", "Linear Probing", "Double Hashing"],
-        correct: 1,
-        explanation: "Separate Chaining stores colliding elements in a linked list attached to each bucket."
-      }
-    ]
-  },
-  {
-    id: "algo",
-    title: "Algorithms & Complexity",
-    icon: Code2,
-    color: "emerald",
-    youtubeId: "0IAPZzGSbME",
-    videoTitle: "Algorithms Analysis & Asymptotic Complexity In-Depth",
-    questions: [
-      {
-        q: "What is the time complexity of Merge Sort in the worst case?",
-        options: ["O(n log n)", "O(n²)", "O(log n)", "O(n)"],
-        correct: 0,
-        explanation: "Merge Sort consistently divides the array and merges in O(n log n) across all cases."
-      },
-      {
-        q: "Which algorithm finds the Minimum Spanning Tree of a connected, undirected graph?",
-        options: ["Kruskal's Algorithm", "Dijkstra's Algorithm", "Bellman-Ford", "Floyd-Warshall"],
-        correct: 0,
-        explanation: "Kruskal's and Prim's are standard algorithms for finding Minimum Spanning Trees."
-      }
-    ]
-  },
-  {
-    id: "sys",
-    title: "System Design",
-    icon: Laptop,
-    color: "cyan",
-    youtubeId: "m8Icp_Cid5o",
-    videoTitle: "System Design for Beginners - Scalable Distributed Architectures",
-    questions: [
-      {
-        q: "Which caching strategy writes data to cache and primary storage at the exact same time?",
-        options: ["Write-Through", "Write-Back", "Write-Around", "Read-Through"],
-        correct: 0,
-        explanation: "Write-Through ensures cache and database consistency by writing to both synchronously."
-      },
-      {
-        q: "According to the CAP theorem, what does a distributed system trade off in the presence of network partition?",
-        options: ["Consistency vs Availability", "Cost vs Speed", "Security vs Privacy", "CPU vs Memory"],
-        correct: 0,
-        explanation: "Under network partition (P), a distributed system must choose between Consistency (C) and Availability (A)."
-      }
-    ]
-  },
-  {
-    id: "sec",
-    title: "Cybersecurity & PenTest",
-    icon: Shield,
-    color: "rose",
-    youtubeId: "WnN6dbos5u8",
-    videoTitle: "Ethical Hacking & Web Penetration Testing Masterclass",
-    questions: [
-      {
-        q: "Which vulnerability occurs when user input is rendered directly into HTML without sanitization?",
-        options: ["Cross-Site Scripting (XSS)", "SQL Injection", "CSRF", "Buffer Overflow"],
-        correct: 0,
-        explanation: "XSS allows malicious scripts to execute in victims' browsers via unescaped input."
-      },
-      {
-        q: "What is the primary countermeasure against SQL Injection in modern backends?",
-        options: ["Parameterized Queries / Prepared Statements", "Base64 Encoding", "Client-side Regex", "IP Whitelisting"],
-        correct: 0,
-        explanation: "Prepared statements treat user input strictly as data parameters rather than executable SQL commands."
-      }
-    ]
-  }
-];
+const ICON_MAP = {
+  Database: Database,
+  Code2: Code2,
+  Laptop: Laptop,
+  Shield: Shield
+};
 
 export default function PracticePage() {
+  const [topics, setTopics] = useState([]);
+  const [categories, setCategories] = useState(["All Topics"]);
+  const [selectedCategory, setSelectedCategory] = useState("All Topics");
+  const [loading, setLoading] = useState(true);
   const [selectedTopic, setSelectedTopic] = useState(null);
   const [activeVideoTopic, setActiveVideoTopic] = useState(null);
   const [currentQIndex, setCurrentQIndex] = useState(0);
@@ -125,16 +40,49 @@ export default function PracticePage() {
   const [showAnswer, setShowAnswer] = useState(false);
   const [streak, setStreak] = useState(0);
   const [score, setScore] = useState(0);
+  const [drillAnswers, setDrillAnswers] = useState([]);
 
-  const activeTopic = PRACTICE_TOPICS.find(t => t.id === selectedTopic);
-  const currentQ = activeTopic?.questions[currentQIndex];
+  // Load dynamic content from API
+  const loadPracticeContent = async () => {
+    try {
+      setLoading(true);
+      const studentId = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-id') || localStorage.getItem('nextgen-user-id') || '') : '';
+      const branch = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-branch') || '') : '';
+      const section = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-section') || '') : '';
+
+      const res = await fetch(`/api/learning-hub/content?module=practiceArena&studentId=${encodeURIComponent(studentId)}&branch=${encodeURIComponent(branch)}&section=${encodeURIComponent(section)}`);
+      const data = await res.json();
+
+      if (data.success && data.practiceArena?.activities) {
+        setTopics(data.practiceArena.activities);
+        if (data.practiceArena.categories?.length) {
+          setCategories(["All Topics", ...data.practiceArena.categories]);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load practice activities:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadPracticeContent();
+  }, []);
+
+  const activeTopic = topics.find(t => t.id === selectedTopic);
+  const questions = activeTopic?.questions || [];
+  const currentQ = questions[currentQIndex];
 
   const handleSelectAnswer = (idx) => {
-    if (showAnswer) return;
+    if (showAnswer || !currentQ) return;
     setSelectedOpt(idx);
     setShowAnswer(true);
 
-    if (idx === currentQ.correct) {
+    const isCorrect = idx === currentQ.correct;
+    setDrillAnswers(prev => [...prev, { qIndex: currentQIndex, selected: idx, correct: isCorrect }]);
+
+    if (isCorrect) {
       setStreak(s => s + 1);
       setScore(sc => sc + 10);
     } else {
@@ -142,21 +90,44 @@ export default function PracticePage() {
     }
   };
 
-  const handleNext = () => {
+  const handleNext = async () => {
     setSelectedOpt(null);
     setShowAnswer(false);
-    if (currentQIndex < activeTopic.questions.length - 1) {
+    if (currentQIndex < questions.length - 1) {
       setCurrentQIndex(i => i + 1);
     } else {
-      // Completed topic
+      // Completed topic drill: submit progress
+      const studentId = localStorage.getItem('bvcec-user-id') || localStorage.getItem('nextgen-user-id');
+      if (studentId && activeTopic) {
+        try {
+          await fetch('/api/learning-hub/progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: studentId,
+              type: 'drill_attempt',
+              data: {
+                activityId: activeTopic.id,
+                score: score,
+                totalQuestions: questions.length,
+                answers: drillAnswers
+              }
+            })
+          });
+        } catch (e) {
+          console.warn('Drill progress record error:', e);
+        }
+      }
+      alert(`🎉 Practice Drill Completed!\nFinal Score: ${score} points\nWell done on sharpening your technical skills!`);
       setCurrentQIndex(0);
       setSelectedTopic(null);
+      setDrillAnswers([]);
     }
   };
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      {/* Header */}
+      {/* Header matching Screenshot 2 */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Link href="/user" className="p-2 bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-400 hover:text-zinc-50 hover:bg-zinc-800 transition-colors">
@@ -164,14 +135,16 @@ export default function PracticePage() {
           </Link>
           <div>
             <h1 className="text-2xl font-bold text-zinc-50 flex items-center gap-2">
-              <Target className="w-6 h-6 text-violet-400" />
-              Practice Arenas
+              <div className="w-8 h-8 rounded-full bg-violet-600/20 border border-violet-500/40 flex items-center justify-center text-violet-400">
+                <Target className="w-5 h-5" />
+              </div>
+              <span>Practice Arenas</span>
             </h1>
             <p className="text-xs text-zinc-400 mt-0.5">Rapid-fire topic drills to sharpen interview readiness.</p>
           </div>
         </div>
 
-        {/* Streak HUD */}
+        {/* Streak HUD matching Screenshot 2 */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 px-3.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-xl text-xs font-mono font-bold text-amber-400 shadow-sm">
             <Flame className="w-4 h-4 fill-amber-400/20" /> Streak: {streak}
@@ -182,11 +155,36 @@ export default function PracticePage() {
         </div>
       </div>
 
-      {!selectedTopic ? (
-        /* Topic Selection Grid */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {PRACTICE_TOPICS.map((topic) => {
-            const Icon = topic.icon;
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-20 space-y-3">
+          <RefreshCw className="w-8 h-8 text-violet-500 animate-spin" />
+          <p className="text-xs text-zinc-400">Loading topic drills...</p>
+        </div>
+      ) : !selectedTopic ? (
+        <div className="space-y-6">
+          {/* Category Filter Pills */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  selectedCategory === cat
+                    ? 'bg-violet-600 text-white shadow-[0_0_10px_rgba(139,92,246,0.3)]'
+                    : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:bg-zinc-800 hover:text-zinc-50'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Topic Selection Grid matching Screenshot 2 */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            {topics
+              .filter(topic => selectedCategory === "All Topics" || topic.category === selectedCategory)
+              .map((topic) => {
+            const Icon = ICON_MAP[topic.iconType] || Database;
             return (
               <div
                 key={topic.id}
@@ -195,6 +193,7 @@ export default function PracticePage() {
                   setCurrentQIndex(0);
                   setSelectedOpt(null);
                   setShowAnswer(false);
+                  setDrillAnswers([]);
                 }}
                 className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 hover:border-violet-500 hover:shadow-[0_0_20px_rgba(139,92,246,0.15)] transition-all cursor-pointer group flex flex-col justify-between"
               >
@@ -203,7 +202,7 @@ export default function PracticePage() {
                     <Icon className="w-6 h-6" />
                   </div>
                   <h3 className="font-bold text-zinc-50 text-base mb-1">{topic.title}</h3>
-                  <p className="text-xs text-zinc-400">{topic.questions.length} Challenges Available</p>
+                  <p className="text-xs text-zinc-400">{topic.questions?.length || 0} Challenges Available</p>
                 </div>
 
                 <div className="space-y-3 mt-4">
@@ -226,6 +225,7 @@ export default function PracticePage() {
               </div>
             );
           })}
+          </div>
         </div>
       ) : (
         /* Active Practice Drill Session */
@@ -239,7 +239,7 @@ export default function PracticePage() {
                 Change Topic
               </button>
               <span className="text-zinc-600">•</span>
-              <span className="text-xs font-semibold text-violet-400 uppercase tracking-wider">{activeTopic.title}</span>
+              <span className="text-xs font-semibold text-violet-400 uppercase tracking-wider">{activeTopic?.title}</span>
             </div>
             <div className="flex items-center gap-4">
               <button
@@ -250,63 +250,71 @@ export default function PracticePage() {
                 <span>Video Tutorial</span>
               </button>
               <span className="text-xs font-mono text-zinc-500">
-                Question {currentQIndex + 1} of {activeTopic.questions.length}
+                Question {currentQIndex + 1} of {questions.length}
               </span>
             </div>
           </div>
 
-          <h2 className="text-lg md:text-xl font-bold text-zinc-50 leading-relaxed">
-            {currentQ.q}
-          </h2>
+          {currentQ ? (
+            <>
+              <h2 className="text-lg md:text-xl font-bold text-zinc-50 leading-relaxed">
+                {currentQ.q}
+              </h2>
 
-          <div className="space-y-3">
-            {currentQ.options.map((opt, idx) => {
-              let style = "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900";
-              if (showAnswer) {
-                if (idx === currentQ.correct) {
-                  style = "bg-emerald-500/20 border-emerald-500 text-emerald-300 font-semibold";
-                } else if (idx === selectedOpt) {
-                  style = "bg-rose-500/20 border-rose-500 text-rose-300 line-through";
-                }
-              }
+              <div className="space-y-3">
+                {currentQ.options.map((opt, idx) => {
+                  let style = "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900";
+                  if (showAnswer) {
+                    if (idx === currentQ.correct) {
+                      style = "bg-emerald-500/20 border-emerald-500 text-emerald-300 font-semibold";
+                    } else if (idx === selectedOpt) {
+                      style = "bg-rose-500/20 border-rose-500 text-rose-300 line-through";
+                    }
+                  }
 
-              return (
-                <button
-                  key={idx}
-                  disabled={showAnswer}
-                  onClick={() => handleSelectAnswer(idx)}
-                  className={`w-full p-4 rounded-xl border text-sm text-left transition-all cursor-pointer flex items-center justify-between ${style}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="w-6 h-6 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center justify-center text-xs font-bold font-mono text-zinc-400">
-                      {String.fromCharCode(65 + idx)}
-                    </span>
-                    <span>{opt}</span>
-                  </div>
-                  {showAnswer && idx === currentQ.correct && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
-                  {showAnswer && idx === selectedOpt && idx !== currentQ.correct && <XCircle className="w-4 h-4 text-rose-400 shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
-
-          {showAnswer && (
-            <div className="p-4 rounded-xl bg-violet-500/10 border border-violet-500/30 text-xs text-zinc-300 leading-relaxed flex items-start gap-2.5">
-              <Sparkles className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
-              <div>
-                <strong className="text-violet-300">Explanation: </strong> {currentQ.explanation}
+                  return (
+                    <button
+                      key={idx}
+                      disabled={showAnswer}
+                      onClick={() => handleSelectAnswer(idx)}
+                      className={`w-full p-4 rounded-xl border text-sm text-left transition-all cursor-pointer flex items-center justify-between ${style}`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-6 h-6 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center justify-center text-xs font-bold font-mono text-zinc-400">
+                          {String.fromCharCode(65 + idx)}
+                        </span>
+                        <span>{opt}</span>
+                      </div>
+                      {showAnswer && idx === currentQ.correct && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
+                      {showAnswer && idx === selectedOpt && idx !== currentQ.correct && <XCircle className="w-4 h-4 text-rose-400 shrink-0" />}
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-          )}
 
-          {showAnswer && (
-            <div className="flex justify-end pt-4 border-t border-zinc-800">
-              <button
-                onClick={handleNext}
-                className="px-6 py-2.5 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl text-xs transition-all shadow-[0_0_15px_rgba(139,92,246,0.3)] cursor-pointer"
-              >
-                {currentQIndex < activeTopic.questions.length - 1 ? "Next Challenge" : "Complete Topic Drill"}
-              </button>
+              {showAnswer && currentQ.explanation && (
+                <div className="p-4 rounded-xl bg-violet-500/10 border border-violet-500/30 text-xs text-zinc-300 leading-relaxed flex items-start gap-2.5">
+                  <Sparkles className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="text-violet-300">Explanation: </strong> {currentQ.explanation}
+                  </div>
+                </div>
+              )}
+
+              {showAnswer && (
+                <div className="flex justify-end pt-4 border-t border-zinc-800">
+                  <button
+                    onClick={handleNext}
+                    className="px-6 py-2.5 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl text-xs transition-all shadow-[0_0_15px_rgba(139,92,246,0.3)] cursor-pointer"
+                  >
+                    {currentQIndex < questions.length - 1 ? "Next Challenge" : "Complete Topic Drill"}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="p-8 text-center text-zinc-500">
+              No questions found in this drill.
             </div>
           )}
         </div>
@@ -320,7 +328,7 @@ export default function PracticePage() {
               <div className="flex items-center gap-2">
                 <Youtube className="w-5 h-5 text-red-500" />
                 <h3 className="font-bold text-zinc-50 text-base">
-                  {activeVideoTopic.title}: {activeVideoTopic.videoTitle}
+                  {activeVideoTopic.title}: {activeVideoTopic.videoTitle || 'Lecture Guide'}
                 </h3>
               </div>
               <button

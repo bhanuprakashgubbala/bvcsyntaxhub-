@@ -112,7 +112,8 @@ export async function POST(req) {
       executedLanguage = 'java',
       executionStatus = 'SUCCESS',
       exitCode = 0,
-      isDraft = false
+      isDraft = false,
+      aiAssistanceDisclosure = null
     } = body;
 
     if (!taskId) {
@@ -311,8 +312,32 @@ export async function POST(req) {
       }
     }
 
+    if (aiAssistanceDisclosure) {
+      try {
+        const reportObj = observationData.aiEvaluationReport ? JSON.parse(observationData.aiEvaluationReport) : (aiEvaluation || {});
+        reportObj.aiAssistance = aiAssistanceDisclosure;
+        observationData.aiEvaluationReport = JSON.stringify(reportObj);
+      } catch (e) {
+        observationData.aiEvaluationReport = JSON.stringify({ aiAssistance: aiAssistanceDisclosure });
+      }
+    }
+
+    // Resolve Assigned Faculty if task.facultyId is not directly set
+    let assignedFacultyId = task.facultyId;
+    if (!assignedFacultyId && task.subjectId && task.sectionId) {
+      const allocation = await db.facultyAllocation.findFirst({
+        where: { subjectId: task.subjectId, sectionId: task.sectionId }
+      });
+      if (allocation?.facultyId) {
+        assignedFacultyId = allocation.facultyId;
+      }
+    }
+
     let observation;
     if (existing) {
+      if (!existing.facultyId && assignedFacultyId) {
+        observationData.facultyId = assignedFacultyId;
+      }
       observation = await db.digitalObservation.update({
         where: { id: existing.id },
         data: observationData
@@ -322,7 +347,7 @@ export async function POST(req) {
         data: {
           taskId,
           studentId: finalStudentId,
-          facultyId: task.facultyId,
+          facultyId: assignedFacultyId || null,
           sectionId: task.sectionId,
           subjectId: task.subjectId,
           ...observationData

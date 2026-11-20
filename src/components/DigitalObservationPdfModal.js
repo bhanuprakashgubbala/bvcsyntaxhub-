@@ -28,7 +28,7 @@ export default function DigitalObservationPdfModal({
   if (!isOpen) return null;
 
   const studentName = student?.fullName || student?.name || 'Student';
-  const rollNumber = student?.rollNumber || student?.studentId || '25221A0501';
+  const rollNumber = student?.rollNumber || student?.studentId || '';
   const section = student?.section || 'CSE-A';
   const academicYear = '2026 - 2027';
 

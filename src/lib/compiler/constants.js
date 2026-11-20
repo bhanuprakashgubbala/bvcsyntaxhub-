@@ -178,12 +178,15 @@ export function normalizeJavaCode(code) {
     if (classMatches.length > 0) {
       const targetClass = classMatches[classMatches.length - 1][1];
       if (targetClass && targetClass !== 'Main') {
-        res = res.replace(new RegExp(`\\b(public\\s+)?class\\s+${targetClass}\\b`), 'public class Main');
+        res = res.replace(new RegExp(`\\b${targetClass}\\b`, 'g'), 'Main');
       }
     }
   } else {
     // Fallback: rename any public class to Main
-    res = res.replace(/\bpublic\s+class\s+([A-Za-z0-9_$]+)/, 'public class Main');
+    const pubMatch = res.match(/\bpublic\s+class\s+([A-Za-z0-9_$]+)/);
+    if (pubMatch && pubMatch[1] && pubMatch[1] !== 'Main') {
+      res = res.replace(new RegExp(`\\b${pubMatch[1]}\\b`, 'g'), 'Main');
+    }
   }
 
   return res;

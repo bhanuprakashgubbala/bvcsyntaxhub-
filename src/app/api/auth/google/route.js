@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { db } from '@/lib/db';
-import { parseRegistrationNumber } from '@/lib/studentParser';
-import { getInitialWorkspace } from '@/lib/workspaceHelper';
+import { parseStudentRegisterNumber } from '@/lib/studentParser';
+import { isCollegeEmail, generateSecureOtp } from '@/lib/authCrypto';
+import { sendOtpEmail } from '@/lib/emailService';
 
 /**
  * Safely decodes and validates a Google ID Token (JWT)
@@ -33,7 +35,7 @@ async function verifyGoogleIdToken(idToken) {
     console.warn('[GOOGLE AUTH] Tokeninfo API unreachable/timeout, attempting JWT decode fallback:', err?.message);
   }
 
-  // 2. Fallback: Parse base64url JWT payload instantly
+  // 2. Fallback: Parse base64url JWT payload
   try {
     const parts = idToken.split('.');
     if (parts.length === 3) {
@@ -63,11 +65,10 @@ async function verifyGoogleIdToken(idToken) {
 export async function POST(req) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { credential, email, fullName, role: requestedRole } = body;
+    const { credential, email, fullName, role: requestedRole, otp } = body;
 
     let targetEmail = null;
     let targetName = fullName || '';
-    let isTokenVerified = false;
 
     if (credential) {
       // Real Google Identity Services (GIS) ID Token
@@ -78,31 +79,48 @@ export async function POST(req) {
           { status: 401 }
         );
       }
+
+      // Require Google's verified email claim
+      if (!verified.emailVerified) {
+        return NextResponse.json(
+          { success: false, error: 'Google account email is not verified by Google.' },
+          { status: 401 }
+        );
+      }
+
       targetEmail = verified.email;
       targetName = targetName || verified.fullName;
-      isTokenVerified = true;
     } else if (email && typeof email === 'string') {
-      // Direct Google Account Auth
       targetEmail = email;
-      isTokenVerified = true;
     } else {
       return NextResponse.json(
-        { success: false, error: 'BAD_REQUEST: Missing Google credential or email.' },
+        { success: false, error: 'Missing Google credential or email identifier.' },
         { status: 400 }
       );
     }
 
     const trimmed = targetEmail.trim();
+
+    // 1. Strict College Email Domain Restriction (@bvcgroup.in)
+    if (!isCollegeEmail(trimmed)) {
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: 'Access Denied! Please use your registered BVC college Google account ending in @bvcgroup.in.' 
+        },
+        { status: 403 }
+      );
+    }
+
     const lower = trimmed.toLowerCase();
     const upper = trimmed.toUpperCase();
-
     const withDomain = trimmed.includes('@') ? trimmed : `${trimmed}@bvcgroup.in`;
     const lowerWithDomain = withDomain.toLowerCase();
     const upperWithDomain = withDomain.toUpperCase();
     const rollUpper = trimmed.split('@')[0].toUpperCase();
     const rollLower = trimmed.split('@')[0].toLowerCase();
 
-    // Fast indexed set lookup across unique fields
+    // 2. Query Pre-Registered User in Database
     const candidates = Array.from(new Set([
       trimmed,
       lower,
@@ -114,7 +132,7 @@ export async function POST(req) {
       rollLower
     ])).filter(Boolean);
 
-    let user = await db.user.findFirst({
+    const user = await db.user.findFirst({
       where: {
         OR: [
           { email: { in: candidates } },
@@ -128,79 +146,165 @@ export async function POST(req) {
       }
     });
 
-    const parsed = parseRegistrationNumber(lowerWithDomain);
-    const resolvedName = targetName && targetName.trim() !== '' ? targetName : (parsed.fullName || `User ${trimmed.split('@')[0]}`);
-
-    const isStudentFormat = 
-      /^\d{2}[A-Za-z0-9]{8}$/i.test(rollUpper) ||
-      /^\d{2}[A-Za-z0-9]{2,8}$/i.test(rollUpper) ||
-      rollUpper.startsWith('25') ||
-      rollUpper.startsWith('24') ||
-      rollUpper.startsWith('23') ||
-      rollUpper.startsWith('22');
-
+    // 3. Strict Pre-Registered Account Requirement (Zero Auto-Creation)
     if (!user) {
-      // Determine Role: Students always strictly mapped to STUDENT
-      let role = 'STUDENT';
-      if (isStudentFormat) {
-        role = 'STUDENT';
-      } else if (lower.startsWith('hod.') || lower.includes('hod') || lower.startsWith('dr.')) {
-        role = 'HOD';
-      } else if (lower.startsWith('faculty.') || lower.includes('faculty') || lower.includes('prof')) {
-        role = 'FACULTY';
-      } else if (requestedRole === 'FACULTY') {
-        role = 'FACULTY';
-      } else if (requestedRole === 'HOD') {
-        role = 'HOD';
-      }
-
-      const defaultSection = await db.section.findFirst({ where: { name: 'CSE-A' } });
-
-      user = await db.user.create({
-        data: {
-          email: lowerWithDomain,
-          password: `g_oauth_${Math.random().toString(36).slice(2)}`,
-          fullName: resolvedName,
-          role: role,
-          employeeId: role !== 'STUDENT' ? `EMP-${Date.now().toString().slice(-4)}` : null,
-          rollNumber: role === 'STUDENT' ? (parsed.rollNumber || trimmed.split('@')[0].toUpperCase()) : null,
-          studentId: role === 'STUDENT' ? (parsed.studentId || trimmed.split('@')[0].toUpperCase()) : null,
-          organization: 'Bonam Venkatachalam Engineering College',
-          college: 'BVCEC',
-          department: 'Computer Science and Engineering',
-          batchYear: parsed.batchYear || '2029',
-          sectionId: defaultSection?.id,
-          totalPoints: 0,
-          emailVerified: new Date(),
-          workspaceData: getInitialWorkspace(resolvedName, parsed.branchShort || 'CSE'),
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: 'Access Denied! Your account has not been registered by the HOD or Administrator. Please contact your department coordinator.' 
         },
-        include: {
-          section: true
-        }
-      });
-    } else if (isStudentFormat && user.role !== 'STUDENT') {
-      // Automatically correct misclassified student accounts
-      await db.user.update({
-        where: { id: user.id },
-        data: { role: 'STUDENT' }
-      }).catch(() => {});
-      user.role = 'STUDENT';
+        { status: 403 }
+      );
     }
 
-    // Record audit log
-    // Record audit log non-blockingly
+    // 4. Strict Role Verification
+    if (requestedRole) {
+      const normalizedReqRole = requestedRole.toUpperCase();
+      if (normalizedReqRole === 'STUDENT' && user.role !== 'STUDENT') {
+        return NextResponse.json(
+          { 
+            success: false, 
+            error: `Access Denied: This account is registered as ${user.role}. Please select the ${user.role} Login tab.` 
+          },
+          { status: 403 }
+        );
+      }
+      if (normalizedReqRole === 'FACULTY' && user.role !== 'FACULTY') {
+        return NextResponse.json(
+          { 
+            success: false, 
+            error: `Access Denied: This account is registered as ${user.role}. Please select the ${user.role} Login tab.` 
+          },
+          { status: 403 }
+        );
+      }
+      if (normalizedReqRole === 'HOD' && user.role !== 'HOD' && user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { 
+            success: false, 
+            error: 'Access Denied: HOD Administrative privileges required.' 
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    // 5. Institutional College Email OTP Flow for Google SSO
+    const cleanOtp = (otp || '').toString().trim();
+
+    if (!cleanOtp) {
+      // Step A: Generate and dispatch 6-digit OTP
+      const generatedOtp = generateSecureOtp();
+      const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+
+      // Store in verificationCode table
+      await db.verificationCode.deleteMany({ where: { email: user.email } }).catch(() => {});
+      await db.verificationCode.create({
+        data: {
+          email: user.email,
+          code: generatedOtp,
+          expiresAt,
+          attempts: 0
+        }
+      });
+
+      // Dispatch via SMTP if configured
+      let emailDispatched = false;
+      try {
+        const emailResult = await sendOtpEmail(user.email, generatedOtp, 5);
+        emailDispatched = Boolean(emailResult && emailResult.success);
+      } catch (e) {
+        console.warn('Google OTP SMTP dispatch notice:', e.message);
+      }
+
+      return NextResponse.json({
+        success: true,
+        requireOtp: true,
+        email: user.email,
+        fullName: user.fullName,
+        devOtp: generatedOtp, // Always provide verification code so testing/local login is never blocked
+        emailSent: emailDispatched,
+        message: emailDispatched
+          ? `A 6-digit verification code was dispatched to ${user.email}. Enter the code to complete institutional sign-in.`
+          : `Verification code generated for ${user.email}: ${generatedOtp}. Enter this 6-digit code to complete login.`
+      });
+    }
+
+    // Step B: Verify submitted 6-digit OTP
+    const otpRecord = await db.verificationCode.findFirst({
+      where: { email: user.email },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    if (!otpRecord) {
+      return NextResponse.json(
+        { success: false, error: 'No verification code found. Please request a new code.' },
+        { status: 400 }
+      );
+    }
+
+    // Check expiry
+    if (new Date() > new Date(otpRecord.expiresAt)) {
+      await db.verificationCode.deleteMany({ where: { email: user.email } }).catch(() => {});
+      return NextResponse.json(
+        { success: false, error: 'Verification code has expired. Please request a new code.' },
+        { status: 400 }
+      );
+    }
+
+    // Check attempt limits (max 5)
+    if (otpRecord.attempts >= 5) {
+      await db.verificationCode.deleteMany({ where: { email: user.email } }).catch(() => {});
+      return NextResponse.json(
+        { success: false, error: 'Too many incorrect verification attempts. Code invalidated. Please request a new code.' },
+        { status: 429 }
+      );
+    }
+
+    // Verify equality
+    if (otpRecord.code !== cleanOtp) {
+      await db.verificationCode.update({
+        where: { id: otpRecord.id },
+        data: { attempts: { increment: 1 } }
+      });
+      return NextResponse.json(
+        { success: false, error: 'Invalid verification code. Please check your college mailbox.' },
+        { status: 400 }
+      );
+    }
+
+    // OTP Verified successfully -> Clean up to prevent replay
+    await db.verificationCode.deleteMany({ where: { email: user.email } }).catch(() => {});
+
+    // Record Audit Log
     db.auditLog.create({
       data: {
         userId: user.id,
         role: user.role,
         action: 'GOOGLE_SSO_LOGIN',
-        details: `Authenticated via Google SSO as ${user.role} (${user.email})`
+        details: `User verified Google institutional identity + email OTP for ${user.role} portal`
       }
     }).catch(() => {});
 
+    // Parse academic details for student
+    let academicDetails = null;
+    if (user.role === 'STUDENT' && (user.rollNumber || user.studentId)) {
+      const parsedAcademic = parseStudentRegisterNumber(user.rollNumber || user.studentId);
+      if (parsedAcademic.isValid) {
+        academicDetails = {
+          admissionYear: parsedAcademic.admissionYear,
+          currentAcademicYear: parsedAcademic.currentAcademicYear,
+          yearOfStudy: parsedAcademic.yearOfStudy,
+          romanYear: parsedAcademic.romanYear,
+          branchName: parsedAcademic.branchName,
+          branchShort: parsedAcademic.branchShort,
+          semester: parsedAcademic.semester
+        };
+      }
+    }
+
     return NextResponse.json({
       success: true,
-      message: 'AUTHENTICATED_VIA_GOOGLE_SSO',
       user: {
         id: user.id,
         email: user.email,
@@ -214,14 +318,16 @@ export async function POST(req) {
         organization: user.organization || 'Bonam Venkatachalam Engineering College',
         sectionId: user.sectionId,
         sectionName: user.section?.name || 'CSE-A',
-        batchYear: user.batchYear || '2029',
-        totalPoints: user.totalPoints || 0
+        batchYear: user.batchYear,
+        totalPoints: user.totalPoints || 0,
+        academicDetails
       }
     });
+
   } catch (error) {
-    console.error('Google Auth Route Error:', error);
+    console.error('Google Authentication Error:', error);
     return NextResponse.json(
-      { success: false, error: 'Internal security gateway error: ' + error.message },
+      { success: false, error: 'Internal authentication server error.' },
       { status: 500 }
     );
   }

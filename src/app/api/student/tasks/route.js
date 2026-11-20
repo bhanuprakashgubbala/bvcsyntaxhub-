@@ -23,8 +23,15 @@ export async function GET(req) {
 
     let student = null;
     if (studentId) {
-      student = await db.user.findUnique({
-        where: { id: studentId },
+      student = await db.user.findFirst({
+        where: {
+          OR: [
+            { id: studentId },
+            { rollNumber: studentId },
+            { studentId: studentId },
+            { email: studentId }
+          ]
+        },
         include: { section: true }
       });
     } else if (rollNumber) {
@@ -34,26 +41,29 @@ export async function GET(req) {
       });
     }
 
-    // If no student specified, return all active tasks or sample
-    let sectionId = student?.sectionId;
-    
-    // If student has no section assigned yet, find default section CSE-A
-    if (!sectionId) {
-      const defaultSec = await db.section.findFirst({ where: { name: 'CSE-A' } });
-      sectionId = defaultSec?.id;
+    // Strict Section & Branch Task Isolation:
+    // A student can ONLY see tasks assigned specifically to their allocated section by their allocated faculty.
+    if (!student || !student.sectionId) {
+      return NextResponse.json({
+        success: true,
+        tasks: [],
+        message: 'No tasks available. You must be assigned to an active academic section to access lab tasks.'
+      });
     }
 
+    const sectionId = student.sectionId;
+
     const tasks = await db.task.findMany({
-      where: sectionId ? { sectionId } : {},
+      where: { sectionId },
       include: {
         subject: true,
         section: true,
         faculty: {
           select: { id: true, fullName: true, email: true }
         },
-        observations: student ? {
+        observations: {
           where: { studentId: student.id }
-        } : false
+        }
       },
       orderBy: { openTime: 'asc' }
     });

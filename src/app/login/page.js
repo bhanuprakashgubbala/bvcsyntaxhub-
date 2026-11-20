@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Script from "next/script";
 import Link from "next/link";
 import { 
   GraduationCap, 
@@ -17,20 +16,11 @@ import {
   Sparkles, 
   CheckCircle2,
   X,
-  UserCheck,
-  UserPlus,
   Phone,
-  Hash,
-  School,
-  Calendar,
-  Layers,
   ChevronRight,
-  BookOpenCheck,
   Check,
-  Building2,
   RefreshCw
 } from "lucide-react";
-import { parseStudentRegisterNumber, BRANCH_CODES } from "@/lib/studentParser";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -38,42 +28,51 @@ export default function LoginPage() {
   // Active Login Role Card: 'STUDENT' | 'FACULTY' | 'HOD'
   const [activeRole, setActiveRole] = useState("STUDENT");
 
-  // Student Mode: 'LOGIN' | 'REGISTER'
-  const [studentMode, setStudentMode] = useState("LOGIN");
-
   // Existing Login Form States
-  const [loginIdentifier, setLoginIdentifier] = useState("25221A0501");
-  const [password, setPassword] = useState("student123");
+  const [loginIdentifier, setLoginIdentifier] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
-  // Student Registration Form States
-  const [regForm, setRegForm] = useState({
-    registerNumber: "",
-    studentName: "",
-    mobileNumber: "",
-    password: "",
-    confirmPassword: ""
-  });
-  const [showRegPassword, setShowRegPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  // Mandatory First-Login Password Change Modal States
+  const [isFirstLoginModalOpen, setIsFirstLoginModalOpen] = useState(false);
+  const [pendingUser, setPendingUser] = useState(null);
+  const [firstLoginNewPwd, setFirstLoginNewPwd] = useState("");
+  const [firstLoginConfirmPwd, setFirstLoginConfirmPwd] = useState("");
+  const [showFirstLoginPwd, setShowFirstLoginPwd] = useState(false);
+  const [showFirstLoginConfirmPwd, setShowFirstLoginConfirmPwd] = useState(false);
+  const [firstLoginLoading, setFirstLoginLoading] = useState(false);
+  const [firstLoginError, setFirstLoginError] = useState(null);
 
-  // Google SSO Modal State
-  const [isGoogleModalOpen, setIsGoogleModalOpen] = useState(false);
-  const [googleEmailInput, setGoogleEmailInput] = useState("");
-  const [googleNameInput, setGoogleNameInput] = useState("");
-  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  // Forgot Password Modal States
+  const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
+  const [forgotMethod, setForgotMethod] = useState("EMAIL"); // 'EMAIL' | 'PHONE'
+  const [forgotStep, setForgotStep] = useState("INPUT"); // 'INPUT' | 'OTP' | 'RESET' | 'SUCCESS'
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotPhone, setForgotPhone] = useState("");
+  const [forgotTargetEmail, setForgotTargetEmail] = useState("");
+  const [forgotOtp, setForgotOtp] = useState("");
+  const [forgotResetToken, setForgotResetToken] = useState("");
+  const [forgotNewPassword, setForgotNewPassword] = useState("");
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState("");
+  const [showForgotNewPwd, setShowForgotNewPwd] = useState(false);
+  const [showForgotConfirmPwd, setShowForgotConfirmPwd] = useState(false);
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState(null);
+  const [forgotSuccess, setForgotSuccess] = useState(null);
+  const [forgotCooldown, setForgotCooldown] = useState(0);
 
-  // Real-time Student Register Number Identification
-  const identifiedDetails = useMemo(() => {
-    if (!regForm.registerNumber || regForm.registerNumber.trim().length === 0) {
-      return null;
+  // Cooldown timers
+  useEffect(() => {
+    let interval = null;
+    if (forgotCooldown > 0) {
+      interval = setInterval(() => setForgotCooldown(c => Math.max(0, c - 1)), 1000);
     }
-    return parseStudentRegisterNumber(regForm.registerNumber.trim());
-  }, [regForm.registerNumber]);
+    return () => clearInterval(interval);
+  }, [forgotCooldown]);
 
   // On mount: check URL query params and clear stale sessions if arriving at login
   useEffect(() => {
@@ -102,21 +101,21 @@ export default function LoginPage() {
     } catch (e) {}
   }, []);
 
-  // Switch Active Role
-  const handleRoleSelect = (role) => {
+  const formCardRef = useRef(null);
+  const identifierInputRef = useRef(null);
+
+  // Switch Active Role & Smooth Scroll to Form
+  const handleRoleSelect = (role, shouldScroll = true) => {
     setActiveRole(role);
+    setLoginIdentifier("");
+    setPassword("");
     setError(null);
     setSuccessMsg(null);
-
-    if (role === "STUDENT") {
-      setLoginIdentifier("25221A0501");
-      setPassword("student123");
-    } else if (role === "FACULTY") {
-      setLoginIdentifier("faculty.java@bvcgroup.in");
-      setPassword("faculty123");
-    } else if (role === "HOD") {
-      setLoginIdentifier("hod.cse@bvcgroup.in");
-      setPassword("hod123");
+    if (shouldScroll && formCardRef.current) {
+      formCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => {
+        identifierInputRef.current?.focus();
+      }, 400);
     }
   };
 
@@ -150,16 +149,37 @@ export default function LoginPage() {
   const persistSessionAndRedirect = (user) => {
     const genuineRole = (user.role || activeRole || "STUDENT").toUpperCase();
     try {
-      // 1. BVCEC Institutional Session Storage
+      // 1. Wipe previous session to guarantee no cross-user or demo contamination
+      localStorage.removeItem("bvcec-user-id");
+      localStorage.removeItem("bvcec-user-email");
+      localStorage.removeItem("bvcec-user-name");
+      localStorage.removeItem("bvcec-user-role");
+      localStorage.removeItem("bvcec-user-roll");
+      localStorage.removeItem("bvcec-user-phone");
+      localStorage.removeItem("bvcec-user-section");
+      localStorage.removeItem("bvcec-user-section-id");
+      localStorage.removeItem("nextgen-user-id");
+      localStorage.removeItem("nextgen-user-email");
+      localStorage.removeItem("nextgen-user-name");
+      localStorage.removeItem("nextgen-user-role");
+      localStorage.removeItem("nextgen-user-studentid");
+      localStorage.removeItem("nextgen-user-dept");
+      localStorage.removeItem("nextgen-user-section");
+      localStorage.removeItem("nextgen-user-section-id");
+      localStorage.removeItem("nextgen-user-batch");
+      localStorage.removeItem("nextgen-user-points");
+
+      // 2. Set new verified institutional session storage
       localStorage.setItem("bvcec-user-id", user.id);
       localStorage.setItem("bvcec-user-email", user.email);
       localStorage.setItem("bvcec-user-name", user.fullName || "User");
       localStorage.setItem("bvcec-user-role", genuineRole);
       localStorage.setItem("bvcec-user-roll", user.rollNumber || user.studentId || "");
+      if (user.phone) localStorage.setItem("bvcec-user-phone", user.phone);
       localStorage.setItem("bvcec-user-section", user.sectionName || "CSE-A");
       localStorage.setItem("bvcec-user-section-id", user.sectionId || "");
 
-      // 2. NextGen Lab Workspace Session Storage
+      // 3. NextGen Lab Workspace Session Storage
       localStorage.setItem("nextgen-user-id", user.id);
       localStorage.setItem("nextgen-user-email", user.email);
       localStorage.setItem("nextgen-user-name", user.fullName || "User");
@@ -175,17 +195,18 @@ export default function LoginPage() {
         localStorage.setItem("codex_remembered_role", genuineRole);
         localStorage.setItem("codex_remembered_email", user.email);
       }
+
+      window.dispatchEvent(new Event("bvcec-auth-change"));
     } catch (e) {
       console.warn("Storage warning:", e);
     }
 
-    // Role-based portal routing: Students strictly go to /user
-    if (genuineRole === "HOD") {
-      router.push("/hod");
-    } else if (genuineRole === "FACULTY") {
-      router.push("/faculty");
+    // Role-based portal routing: perform clean navigation to target portal
+    const targetUrl = genuineRole === "HOD" ? "/hod" : genuineRole === "FACULTY" ? "/faculty" : "/user";
+    if (typeof window !== "undefined") {
+      window.location.href = targetUrl;
     } else {
-      router.push("/user");
+      router.push(targetUrl);
     }
   };
 
@@ -195,6 +216,14 @@ export default function LoginPage() {
     if (isLoading) return; // Prevent duplicate rapid submissions
     setError(null);
     setSuccessMsg(null);
+
+    const trimmed = loginIdentifier.trim();
+    // STRICT COLLEGE EMAIL RESTRICTION: Only @bvcgroup.in allowed
+    if (trimmed.includes('@') && !trimmed.toLowerCase().endsWith('@bvcgroup.in')) {
+      setError("Access restricted. Please use your official college email ending with @bvcgroup.in.");
+      return;
+    }
+
     setIsLoading(true);
 
     try {
@@ -202,8 +231,9 @@ export default function LoginPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: loginIdentifier.trim(),
+          email: trimmed,
           password: password,
+          role: activeRole,
           requestedRole: activeRole
         })
       });
@@ -211,6 +241,16 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (res.ok && data.success && data.user) {
+        if (data.requirePasswordChange) {
+          setPendingUser(data.user);
+          setFirstLoginNewPwd("");
+          setFirstLoginConfirmPwd("");
+          setFirstLoginError(null);
+          setIsFirstLoginModalOpen(true);
+          setIsLoading(false);
+          return;
+        }
+
         setSuccessMsg(`Welcome, ${data.user.fullName}! Entering ${data.user.role} Portal...`);
         persistSessionAndRedirect(data.user);
       } else {
@@ -223,192 +263,189 @@ export default function LoginPage() {
     }
   };
 
-  // Student Registration (Create New Account)
-  const handleStudentRegister = async (e) => {
+  // Mandatory First-Login Password Change Handler
+  const handleFirstLoginPasswordChange = async (e) => {
     e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
+    setFirstLoginError(null);
 
-    // Client-side validations
-    if (!identifiedDetails || !identifiedDetails.isValid) {
-      setError(identifiedDetails?.error || "Please enter a valid 10-character Register Number (e.g. 25221A0556).");
+    if (!firstLoginNewPwd || firstLoginNewPwd.length < 6) {
+      setFirstLoginError("New password must be at least 6 characters long.");
       return;
     }
 
-    if (!regForm.studentName.trim() || regForm.studentName.trim().length < 2) {
-      setError("Please enter your full Student Name.");
+    if (firstLoginNewPwd !== firstLoginConfirmPwd) {
+      setFirstLoginError("New Password and Confirm Password do not match.");
       return;
     }
 
-    const cleanMobile = regForm.mobileNumber.trim().replace(/[\s-+()]/g, "");
-    if (!/^[0-9]{10}$/.test(cleanMobile)) {
-      setError("Registered Mobile Number must be exactly 10 digits.");
+    if (firstLoginNewPwd === password) {
+      setFirstLoginError("New password must be different from your current default password.");
       return;
     }
 
-    if (regForm.password.length < 6) {
-      setError("Password must be at least 6 characters long.");
-      return;
-    }
-
-    if (regForm.password !== regForm.confirmPassword) {
-      setError("Passwords do not match. Please verify both passwords.");
-      return;
-    }
-
-    setIsLoading(true);
+    setFirstLoginLoading(true);
 
     try {
-      const res = await fetch("/api/auth/register", {
+      const res = await fetch("/api/user/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          registerNumber: regForm.registerNumber.trim(),
-          studentName: regForm.studentName.trim(),
-          mobileNumber: cleanMobile,
-          password: regForm.password,
-          confirmPassword: regForm.confirmPassword
+          userId: pendingUser?.id,
+          email: pendingUser?.email,
+          currentPassword: password,
+          newPassword: firstLoginNewPwd,
+          confirmPassword: firstLoginConfirmPwd
         })
       });
 
       const data = await res.json();
 
-      if (res.ok && data.success && data.user) {
-        setSuccessMsg(`Registration Successful! Welcome, ${data.user.fullName}. Redirecting to Student Workspace...`);
+      if (res.ok && data.success) {
+        setIsFirstLoginModalOpen(false);
+        setSuccessMsg("Default password updated successfully! Entering your portal...");
+        setPassword(firstLoginNewPwd);
         setTimeout(() => {
-          persistSessionAndRedirect(data.user);
+          persistSessionAndRedirect(pendingUser);
         }, 500);
       } else {
-        setError(data.error || "Registration failed. Please check your details.");
-        setIsLoading(false);
+        setFirstLoginError(data.error || "Failed to update password. Please try again.");
       }
     } catch (err) {
-      setError("Server connection error during registration. Please try again.");
-      setIsLoading(false);
+      setFirstLoginError("Network error while updating password. Please try again.");
+    } finally {
+      setFirstLoginLoading(false);
     }
   };
 
-  // Handle Google Token Response from GIS
-  const handleGoogleCredentialResponse = async (response) => {
-    if (!response?.credential) return;
-    setError(null);
-    setIsLoading(true);
+  // Handle Forgot Password Flows
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setForgotError(null);
+    setForgotSuccess(null);
+    setForgotLoading(true);
 
     try {
-      const res = await fetch("/api/auth/google", {
+      if (forgotStep === "INPUT") {
+        const action = forgotMethod === "EMAIL" ? "REQUEST_EMAIL_OTP" : "REQUEST_PHONE_OTP";
+        const payload = forgotMethod === "EMAIL"
+          ? { action, email: forgotIdentifier }
+          : { action, identifier: forgotIdentifier, phone: forgotPhone };
+
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setForgotTargetEmail(data.target || forgotIdentifier);
+          setForgotStep("OTP");
+          setForgotCooldown(60);
+          setForgotSuccess(data.message || "A recovery code has been sent.");
+        } else {
+          setForgotError(data.error || "Unable to process recovery request.");
+          if (data.suggestEmail) {
+            setForgotMethod("EMAIL");
+          }
+        }
+      } else if (forgotStep === "OTP") {
+        const cleanCode = forgotOtp.trim();
+        if (!cleanCode || cleanCode.length !== 6) {
+          setForgotError("Please enter the 6-digit recovery code.");
+          setForgotLoading(false);
+          return;
+        }
+
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "VERIFY_OTP",
+            email: forgotTargetEmail,
+            code: cleanCode
+          })
+        });
+
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setForgotResetToken(data.resetToken);
+          setForgotStep("RESET");
+          setForgotSuccess("Code verified! Please enter your new password.");
+        } else {
+          setForgotError(data.error || "Invalid or expired recovery code.");
+        }
+      } else if (forgotStep === "RESET") {
+        if (!forgotNewPassword || forgotNewPassword.length < 6) {
+          setForgotError("New password must be at least 6 characters long.");
+          setForgotLoading(false);
+          return;
+        }
+
+        if (forgotNewPassword !== forgotConfirmPassword) {
+          setForgotError("New Password and Confirm Password do not match.");
+          setForgotLoading(false);
+          return;
+        }
+
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "RESET_PASSWORD",
+            email: forgotTargetEmail,
+            resetToken: forgotResetToken,
+            newPassword: forgotNewPassword,
+            confirmPassword: forgotConfirmPassword
+          })
+        });
+
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setForgotStep("SUCCESS");
+          setForgotSuccess(data.message || "Password reset successfully!");
+          setPassword(forgotNewPassword);
+          if (forgotTargetEmail) setLoginIdentifier(forgotTargetEmail);
+        } else {
+          setForgotError(data.error || "Failed to reset password.");
+        }
+      }
+    } catch (err) {
+      setForgotError("Network error during password recovery. Please try again.");
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResendForgotOtp = async () => {
+    if (forgotCooldown > 0 || !forgotTargetEmail) return;
+    setForgotLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          credential: response.credential,
-          role: activeRole
+          action: "REQUEST_EMAIL_OTP",
+          email: forgotTargetEmail
         })
       });
-
       const data = await res.json();
-      if (res.ok && data.success && data.user) {
-        setSuccessMsg(`Google SSO Verified! Welcome, ${data.user.fullName}!`);
-        persistSessionAndRedirect(data.user);
+      if (data.success) {
+        setForgotCooldown(60);
+        setForgotSuccess(`A new recovery code has been sent to ${forgotTargetEmail}.`);
       } else {
-        setError(data.error || "Google authentication failed.");
-        setIsLoading(false);
+        setForgotError(data.error || "Failed to resend code.");
       }
     } catch (e) {
-      setError("Failed to verify Google token with backend.");
-      setIsLoading(false);
-    }
-  };
-
-  // Initialize Google Identity Services
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.google?.accounts?.id) {
-      const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-      if (clientId && clientId.trim()) {
-        try {
-          window.google.accounts.id.initialize({
-            client_id: clientId,
-            callback: handleGoogleCredentialResponse,
-            auto_select: false
-          });
-        } catch (e) {}
-      }
-    }
-  }, []);
-
-  const handleContinueWithGoogle = () => {
-    setError(null);
-    const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-    if (clientId && clientId.trim() && window.google?.accounts?.id) {
-      try {
-        window.google.accounts.id.prompt((notification) => {
-          if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-            setIsGoogleModalOpen(true);
-          }
-        });
-        return;
-      } catch (e) {}
-    }
-    setIsGoogleModalOpen(true);
-  };
-
-  const handleGoogleDirectSubmit = async (selectedEmail, selectedName) => {
-    setIsGoogleSubmitting(true);
-    setError(null);
-
-    const emailToUse = selectedEmail || googleEmailInput.trim();
-    const nameToUse = selectedName || googleNameInput.trim();
-
-    if (!emailToUse) {
-      setError("Please provide a valid Google Account email.");
-      setIsGoogleSubmitting(false);
-      return;
-    }
-
-    try {
-      const res = await fetch("/api/auth/google", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: emailToUse,
-          fullName: nameToUse,
-          role: activeRole
-        })
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success && data.user) {
-        setIsGoogleModalOpen(false);
-        setSuccessMsg(`Google SSO Verified: ${data.user.fullName}! Entering Portal...`);
-        persistSessionAndRedirect(data.user);
-      } else {
-        setError(data.error || "Google authorization failed.");
-      }
-    } catch (err) {
-      setError("Network error communicating with Google SSO API.");
+      setForgotError("Network error resending recovery code.");
     } finally {
-      setIsGoogleSubmitting(false);
+      setForgotLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-[#07080B] text-zinc-100 flex flex-col justify-between selection:bg-violet-500/30 font-sans">
       
-      {/* Google Identity Services Library */}
-      <Script 
-        src="https://accounts.google.com/gsi/client" 
-        strategy="afterInteractive"
-        onLoad={() => {
-          const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-          if (clientId && clientId.trim() && window.google?.accounts?.id) {
-            try {
-              window.google.accounts.id.initialize({
-                client_id: clientId,
-                callback: handleGoogleCredentialResponse,
-              });
-            } catch (e) {}
-          }
-        }}
-      />
-
       {/* Official College Institutional Header */}
       <header className="border-b border-white/[0.08] bg-[#0c0d13]/90 backdrop-blur-xl px-4 sm:px-8 py-3.5 sticky top-0 z-40 shadow-[0_4px_24px_rgba(0,0,0,0.6)]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
@@ -460,6 +497,46 @@ export default function LoginPage() {
           <p className="text-xs sm:text-sm text-zinc-400 mt-2 font-medium">
             Bonam Venkatachalam Engineering College (Autonomous) • Smart Digital Lab Observation & Academic Management System
           </p>
+        </div>
+
+        {/* TOP ROLE NAVIGATION WITH SMOOTH SCROLL */}
+        <div className="flex items-center justify-center gap-2 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 backdrop-blur-md mb-8 w-full max-w-md shadow-xl">
+          <button
+            type="button"
+            onClick={() => handleRoleSelect("STUDENT")}
+            className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+              activeRole === "STUDENT"
+                ? "bg-violet-600 text-white shadow-lg shadow-violet-600/30"
+                : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+            }`}
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>Student</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleRoleSelect("FACULTY")}
+            className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+              activeRole === "FACULTY"
+                ? "bg-indigo-600 text-white shadow-lg shadow-indigo-600/30"
+                : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Faculty</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleRoleSelect("HOD")}
+            className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+              activeRole === "HOD"
+                ? "bg-amber-600 text-white shadow-lg shadow-amber-600/30"
+                : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>HOD/Admin</span>
+          </button>
         </div>
 
         {/* 1. THREE ROLE CARDS DASHBOARD */}
@@ -633,7 +710,7 @@ export default function LoginPage() {
         </div>
 
         {/* 2. DEDICATED AUTHENTICATION CONSOLE */}
-        <div className="w-full max-w-xl bg-zinc-900/90 border border-white/[0.1] rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden backdrop-blur-2xl">
+        <div ref={formCardRef} className="w-full max-w-xl bg-zinc-900/90 border border-white/[0.1] rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden backdrop-blur-2xl">
           
           {/* Subtle Role Gradient Glow */}
           <div className={`absolute top-0 right-0 w-72 h-72 rounded-full blur-3xl pointer-events-none transition-all duration-500 ${
@@ -664,51 +741,12 @@ export default function LoginPage() {
                 <span className="text-xs text-zinc-400 font-semibold">BVCEC Autonomous</span>
               </div>
               <h3 className="text-base font-bold text-white tracking-tight mt-0.5">
-                {activeRole === "STUDENT" && (studentMode === "LOGIN" ? "Student Account Login" : "Student Registration")}
+                {activeRole === "STUDENT" && "Student Account Login"}
                 {activeRole === "FACULTY" && "Faculty Laboratory Login"}
                 {activeRole === "HOD" && "HOD Department Control Login"}
               </h3>
             </div>
           </div>
-
-          {/* STUDENT DUAL MODE SWITCHER: Existing Student Login vs Create New Account */}
-          {activeRole === "STUDENT" && (
-            <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-zinc-950 rounded-2xl border border-white/[0.08] mb-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setStudentMode("LOGIN");
-                  setError(null);
-                  setSuccessMsg(null);
-                }}
-                className={`py-2 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                  studentMode === "LOGIN"
-                    ? "bg-violet-600 text-white shadow-md shadow-violet-600/30"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <GraduationCap className="w-4 h-4" />
-                <span>Existing Student Login</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setStudentMode("REGISTER");
-                  setError(null);
-                  setSuccessMsg(null);
-                }}
-                className={`py-2 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                  studentMode === "REGISTER"
-                    ? "bg-violet-600 text-white shadow-md shadow-violet-600/30"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Create New Account</span>
-              </button>
-            </div>
-          )}
 
           {/* Feedback Alerts */}
           {error && (
@@ -725,365 +763,88 @@ export default function LoginPage() {
             </div>
           )}
 
-          {/* VIEW A: STUDENT REGISTRATION (CREATE NEW ACCOUNT) */}
-          {activeRole === "STUDENT" && studentMode === "REGISTER" ? (
-            <form onSubmit={handleStudentRegister} className="space-y-4">
-              
-              {/* Field 1: Register Number */}
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider flex items-center justify-between">
-                  <span>Register Number (10 Characters)</span>
-                  <span className="text-[10px] text-zinc-500 font-mono">e.g. 25221A0556</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    maxLength={10}
-                    value={regForm.registerNumber}
-                    onChange={(e) => {
-                      const val = e.target.value.toUpperCase();
-                      setRegForm(prev => ({ ...prev, registerNumber: val }));
-                    }}
-                    placeholder="Enter 10-character Register No (e.g. 25221A0556)"
-                    required
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 font-mono tracking-wider uppercase transition-colors"
-                  />
-                  <div className="absolute right-3 top-2.5 text-zinc-500 font-mono text-[11px]">
-                    {regForm.registerNumber.length}/10
-                  </div>
-                </div>
-
-                {/* AUTOMATIC REGISTER NUMBER IDENTIFICATION PANEL */}
-                {identifiedDetails && (
-                  <div className="mt-2.5 p-3.5 rounded-2xl border transition-all text-xs">
-                    {identifiedDetails.isValid ? (
-                      <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-2">
-                        <div className="flex items-center justify-between pb-2 border-b border-emerald-500/20">
-                          <span className="font-bold text-emerald-400 flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Academic Details Identified
-                          </span>
-                          <span className="text-[10px] font-mono text-emerald-300 font-semibold px-2 py-0.5 rounded bg-emerald-500/10">
-                            JNTUK / BVCEC Verified
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 text-[11px]">
-                          <div>
-                            <span className="text-zinc-500 block">Admission Year:</span>
-                            <span className="font-bold text-zinc-200">{identifiedDetails.admissionYear} (Prefix {identifiedDetails.registerNumber.slice(0, 2)})</span>
-                          </div>
-                          <div>
-                            <span className="text-zinc-500 block">Current Academic Year:</span>
-                            <span className="font-bold text-emerald-300">{identifiedDetails.currentAcademicYear}</span>
-                          </div>
-                          <div>
-                            <span className="text-zinc-500 block">Year of Study:</span>
-                            <span className="font-bold text-violet-300">{identifiedDetails.yearOfStudy}</span>
-                          </div>
-                          <div>
-                            <span className="text-zinc-500 block">Identified Branch:</span>
-                            <span className="font-bold text-zinc-100">{identifiedDetails.branchName} ({identifiedDetails.branchShort})</span>
-                          </div>
-                        </div>
-
-                        <div className="pt-1.5 border-t border-emerald-500/10 text-[10px] text-zinc-400">
-                          <span className="text-emerald-400 font-semibold">Institutional Designation:</span> {identifiedDetails.collegeName}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-2.5 text-amber-300 text-[11px] flex items-center gap-2">
-                        <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        <span>{identifiedDetails.error}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Field 2: Student Name / Username */}
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
-                  Student Full Name / Username
-                </label>
+          {/* DEDICATED INSTITUTIONAL LOGIN FORM */}
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                {activeRole === "STUDENT" && "Register Number"}
+                {activeRole === "FACULTY" && "Registered Phone Number / Email"}
+                {activeRole === "HOD" && "HOD Institutional Email"}
+              </label>
+              <div className="relative">
                 <input
+                  ref={identifierInputRef}
                   type="text"
-                  value={regForm.studentName}
-                  onChange={(e) => setRegForm(prev => ({ ...prev, studentName: e.target.value }))}
-                  placeholder="e.g. A. Surya Teja"
+                  value={loginIdentifier}
+                  onChange={(e) => handleIdentifierChange(e.target.value)}
+                  placeholder="Username or Register Number"
+                  autoComplete="off"
                   required
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors"
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 font-mono transition-colors"
                 />
               </div>
+            </div>
 
-              {/* Field 3: Registered Mobile Number */}
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider flex items-center justify-between">
-                  <span>Registered Mobile Number</span>
-                  <span className="text-[10px] text-zinc-500 font-mono">10 Digits</span>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider">
+                  Password
                 </label>
-                <div className="relative">
-                  <input
-                    type="tel"
-                    maxLength={10}
-                    value={regForm.mobileNumber}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, "");
-                      setRegForm(prev => ({ ...prev, mobileNumber: val }));
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotIdentifier(loginIdentifier || "");
+                      setForgotStep("INPUT");
+                      setForgotError(null);
+                      setForgotSuccess(null);
+                      setIsForgotModalOpen(true);
                     }}
-                    placeholder="e.g. 9876543210"
-                    required
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 font-mono transition-colors"
-                  />
-                  <Phone className="w-3.5 h-3.5 absolute right-3 top-3 text-zinc-500" />
+                    className="text-[11px] font-semibold text-violet-400 hover:text-violet-300 hover:underline transition-colors cursor-pointer"
+                  >
+                    Forgot Password?
+                  </button>
                 </div>
               </div>
-
-              {/* Field 4: Create Password & Confirm Password */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
-                    Create Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showRegPassword ? "text" : "password"}
-                      value={regForm.password}
-                      onChange={(e) => setRegForm(prev => ({ ...prev, password: e.target.value }))}
-                      placeholder="Min 6 characters"
-                      required
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-9"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRegPassword(!showRegPassword)}
-                      className="absolute right-2.5 top-2.5 text-zinc-500 hover:text-zinc-300"
-                    >
-                      {showRegPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
-                    Confirm Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showConfirmPassword ? "text" : "password"}
-                      value={regForm.confirmPassword}
-                      onChange={(e) => setRegForm(prev => ({ ...prev, confirmPassword: e.target.value }))}
-                      placeholder="Re-enter password"
-                      required
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-9"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-2.5 top-2.5 text-zinc-500 hover:text-zinc-300"
-                    >
-                      {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Password Matching Indicator */}
-              {regForm.password && regForm.confirmPassword && (
-                <div className="text-[11px] font-medium flex items-center gap-1.5">
-                  {regForm.password === regForm.confirmPassword ? (
-                    <span className="text-emerald-400 flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" /> Passwords match
-                    </span>
-                  ) : (
-                    <span className="text-rose-400 flex items-center gap-1">
-                      <X className="w-3.5 h-3.5" /> Passwords do not match
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Submit Button */}
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/30 disabled:opacity-50 mt-2"
-              >
-                <span>{isLoading ? "Creating Account..." : "Create Account & Enter Student Portal"}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <div className="text-center pt-2">
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                  autoComplete="new-password"
+                  required
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-10"
+                />
                 <button
                   type="button"
-                  onClick={() => setStudentMode("LOGIN")}
-                  className="text-xs text-zinc-400 hover:text-violet-400 transition-colors"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-2.5 text-zinc-500 hover:text-zinc-300 transition-colors"
                 >
-                  Already have an account? <span className="underline font-semibold text-violet-400">Sign in here</span>
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-
-            </form>
-          ) : (
-            /* VIEW B: EXISTING LOGIN (STUDENT, FACULTY, HOD) */
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
-                  {activeRole === "STUDENT" && "Register Number / Roll Number"}
-                  {activeRole === "FACULTY" && "Faculty Email / Employee ID"}
-                  {activeRole === "HOD" && "HOD Institutional Email"}
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={loginIdentifier}
-                    onChange={(e) => handleIdentifierChange(e.target.value)}
-                    placeholder={
-                      activeRole === "STUDENT" ? "e.g. 25221A0501 or roll number" :
-                      activeRole === "FACULTY" ? "e.g. faculty.java@bvcgroup.in" :
-                      "e.g. hod.cse@bvcgroup.in"
-                    }
-                    required
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 font-mono transition-colors"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider">
-                    Password
-                  </label>
-                  <span className="text-[11px] text-zinc-500 font-mono">
-                    {activeRole === "STUDENT" && "Default: student123"}
-                    {activeRole === "FACULTY" && "Default: faculty123"}
-                    {activeRole === "HOD" && "Default: hod123"}
-                  </span>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-zinc-500 hover:text-zinc-300 transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className={`w-full py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg disabled:opacity-50 ${
-                  activeRole === "STUDENT" ? "bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/30" :
-                  activeRole === "FACULTY" ? "bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/30" :
-                  "bg-amber-600 hover:bg-amber-500 text-white shadow-amber-600/30"
-                }`}
-              >
-                <span>{isLoading ? "Authenticating..." : `Sign In to ${activeRole} Portal`}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              {/* Student Mode Switch Link */}
-              {activeRole === "STUDENT" && (
-                <div className="text-center pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setStudentMode("REGISTER")}
-                    className="text-xs text-zinc-400 hover:text-violet-400 transition-colors"
-                  >
-                    New student? <span className="underline font-semibold text-violet-400">Create New Account here</span>
-                  </button>
-                </div>
-              )}
-            </form>
-          )}
-
-          {/* Institutional Divider */}
-          <div className="relative my-5">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-zinc-800"></div>
             </div>
-            <div className="relative flex justify-center text-[10px] uppercase">
-              <span className="bg-zinc-900 px-3 text-zinc-500 font-mono">Or Alternative Institutional Sign-In</span>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className={`w-full py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg disabled:opacity-50 ${
+                activeRole === "STUDENT" ? "bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/30" :
+                activeRole === "FACULTY" ? "bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/30" :
+                "bg-amber-600 hover:bg-amber-500 text-white shadow-amber-600/30"
+              }`}
+            >
+              <span>{isLoading ? "Authenticating..." : `Sign In to ${activeRole} Portal`}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <div className="text-center pt-2">
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
+                Institutional Access: Student & Faculty accounts are created exclusively by the Department HOD.
+              </p>
             </div>
-          </div>
-
-          {/* CONTINUE WITH GOOGLE SSO BUTTON */}
-          <button
-            type="button"
-            onClick={handleContinueWithGoogle}
-            disabled={isLoading}
-            className="w-full py-2.5 rounded-xl border border-zinc-700 bg-zinc-950 hover:bg-zinc-800/90 text-xs font-semibold text-zinc-200 transition-all flex items-center justify-center gap-2.5 cursor-pointer shadow-sm hover:border-zinc-600"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24">
-              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-            </svg>
-            <span>Continue with Google Workspace</span>
-          </button>
-
-          {/* Quick Demo Fill Pills for Testing */}
-          <div className="mt-5 pt-4 border-t border-zinc-800/80">
-            <p className="text-[11px] text-zinc-400 font-semibold mb-2 flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              Quick Demo Accounts (1-Click Fill):
-            </p>
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  handleRoleSelect("STUDENT");
-                  setStudentMode("LOGIN");
-                  setLoginIdentifier("25221A0501");
-                  setPassword("student123");
-                }}
-                className="px-2 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-[10px] text-zinc-300 font-mono border border-zinc-800 text-left cursor-pointer transition-colors"
-                title="Student A. Surya Teja (CSE-A)"
-              >
-                <div className="font-bold text-violet-400">Student CSE</div>
-                <div className="text-zinc-500 text-[9px] truncate">25221A0501</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleRoleSelect("FACULTY");
-                  setLoginIdentifier("faculty.java@bvcgroup.in");
-                  setPassword("faculty123");
-                }}
-                className="px-2 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-[10px] text-zinc-300 font-mono border border-zinc-800 text-left cursor-pointer transition-colors"
-                title="Prof. Sharma (Java)"
-              >
-                <div className="font-bold text-indigo-400">Faculty Java</div>
-                <div className="text-zinc-500 text-[9px] truncate">Prof. Sharma</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleRoleSelect("HOD");
-                  setLoginIdentifier("hod.cse@bvcgroup.in");
-                  setPassword("hod123");
-                }}
-                className="px-2 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-[10px] text-zinc-300 font-mono border border-zinc-800 text-left cursor-pointer transition-colors"
-                title="Dr. B S N Murthy"
-              >
-                <div className="font-bold text-amber-400">HOD CSE</div>
-                <div className="text-zinc-500 text-[9px] truncate">Dr. B S N Murthy</div>
-              </button>
-            </div>
-          </div>
-
+          </form>
         </div>
 
       </main>
@@ -1101,60 +862,464 @@ export default function LoginPage() {
         </div>
       </footer>
 
-      {/* Google Fallback Modal */}
-      {isGoogleModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl relative">
-            <button 
-              type="button" 
-              onClick={() => setIsGoogleModalOpen(false)}
-              className="absolute top-4 right-4 text-zinc-400 hover:text-white"
+      {/* ============================================================== */}
+      {/* 1. MANDATORY FIRST-LOGIN PASSWORD CHANGE MODAL                 */}
+      {/* ============================================================== */}
+      {isFirstLoginModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="relative w-full max-w-md bg-zinc-900 border border-violet-500/50 rounded-2xl p-6 shadow-2xl shadow-violet-950/40">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-base font-bold text-white">Mandatory Password Setup</h4>
+                <p className="text-xs text-zinc-400">BVCEC Autonomous Security Compliance</p>
+              </div>
+            </div>
+
+            <div className="p-3 mb-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                You are logging in with an institutional default password. You must set a secure personal password before entering the platform.
+              </div>
+            </div>
+
+            {firstLoginError && (
+              <div className="p-3 mb-4 rounded-xl bg-red-950/40 border border-red-800/60 text-red-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{firstLoginError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleFirstLoginPasswordChange} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                  New Personal Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showFirstLoginPwd ? "text" : "password"}
+                    value={firstLoginNewPwd}
+                    onChange={(e) => setFirstLoginNewPwd(e.target.value)}
+                    placeholder="Min 6 characters"
+                    required
+                    minLength={6}
+                    autoFocus
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFirstLoginPwd(!showFirstLoginPwd)}
+                    className="absolute right-3 top-2.5 text-zinc-500 hover:text-zinc-300 transition-colors"
+                  >
+                    {showFirstLoginPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                  Confirm New Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showFirstLoginConfirmPwd ? "text" : "password"}
+                    value={firstLoginConfirmPwd}
+                    onChange={(e) => setFirstLoginConfirmPwd(e.target.value)}
+                    placeholder="Re-enter new password"
+                    required
+                    minLength={6}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFirstLoginConfirmPwd(!showFirstLoginConfirmPwd)}
+                    className="absolute right-3 top-2.5 text-zinc-500 hover:text-zinc-300 transition-colors"
+                  >
+                    {showFirstLoginConfirmPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {firstLoginNewPwd && firstLoginConfirmPwd && (
+                <div className="text-[11px] font-medium flex items-center gap-1.5">
+                  {firstLoginNewPwd === firstLoginConfirmPwd ? (
+                    <span className="text-emerald-400 flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" /> Passwords match
+                    </span>
+                  ) : (
+                    <span className="text-rose-400 flex items-center gap-1">
+                      <X className="w-3.5 h-3.5" /> Passwords do not match
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={firstLoginLoading || !firstLoginNewPwd || firstLoginNewPwd !== firstLoginConfirmPwd}
+                className="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-violet-600/30"
+              >
+                {firstLoginLoading ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Updating Password...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Set New Password & Enter Platform</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setIsFirstLoginModalOpen(false)}
+                  className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFirstLoginModalOpen(false);
+                    setSuccessMsg(`Welcome, ${pendingUser?.fullName}! You can update your password anytime in Profile settings.`);
+                    persistSessionAndRedirect(pendingUser);
+                  }}
+                  className="text-xs text-violet-400 hover:text-violet-200 transition-colors underline font-medium cursor-pointer"
+                >
+                  Skip & Update Later in Profile
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* 2. FORGOT PASSWORD / ACCOUNT RECOVERY MODAL                    */}
+      {/* ============================================================== */}
+      {isForgotModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="relative w-full max-w-md bg-zinc-900 border border-violet-500/40 rounded-2xl p-6 shadow-2xl shadow-violet-900/20">
+            <button
+              onClick={() => setIsForgotModalOpen(false)}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+              aria-label="Close"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
 
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 p-1 flex items-center justify-center shrink-0">
-                <img src="/bvc-logo.png" alt="BVCEC" className="w-full h-full object-contain" />
+              <div className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400">
+                <Lock className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-white">Google Institutional Sign-In</h4>
-                <p className="text-[11px] text-zinc-400">Connect with your BVC Workspace account</p>
+                <h4 className="text-base font-bold text-white">Reset Account Password</h4>
+                <p className="text-xs text-zinc-400">Institutional Self-Service Recovery</p>
               </div>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Google Email</label>
-                <input 
-                  type="email" 
-                  value={googleEmailInput} 
-                  onChange={(e) => setGoogleEmailInput(e.target.value)}
-                  placeholder="e.g. 25221A0501@bvcgroup.in" 
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
+            {/* Error & Success Alerts */}
+            {forgotError && (
+              <div className="p-3 mb-3 rounded-xl bg-red-950/40 border border-red-800/60 text-red-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{forgotError}</span>
               </div>
+            )}
 
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Full Name</label>
-                <input 
-                  type="text" 
-                  value={googleNameInput} 
-                  onChange={(e) => setGoogleNameInput(e.target.value)}
-                  placeholder="e.g. A. Surya Teja" 
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
+            {forgotSuccess && forgotStep !== "SUCCESS" && (
+              <div className="p-3 mb-3 rounded-xl bg-emerald-950/40 border border-emerald-800/60 text-emerald-300 text-xs flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>{forgotSuccess}</span>
               </div>
+            )}
 
-              <button
-                type="button"
-                disabled={isGoogleSubmitting}
-                onClick={() => handleGoogleDirectSubmit()}
-                className="w-full py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition-all disabled:opacity-50 mt-2"
-              >
-                {isGoogleSubmitting ? "Connecting..." : "Authenticate via Google"}
-              </button>
-            </div>
+            {/* STEP 1: INPUT IDENTIFIER / METHOD */}
+            {forgotStep === "INPUT" && (
+              <div>
+                {/* Method Tabs */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-zinc-950 border border-zinc-800 rounded-xl mb-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMethod("EMAIL");
+                      setForgotError(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
+                      forgotMethod === "EMAIL"
+                        ? "bg-violet-600 text-white shadow-sm"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>College Email</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMethod("PHONE");
+                      setForgotError(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
+                      forgotMethod === "PHONE"
+                        ? "bg-violet-600 text-white shadow-sm"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Registered Phone</span>
+                  </button>
+                </div>
+
+                <form onSubmit={handleForgotSubmit} className="space-y-4">
+                  {forgotMethod === "EMAIL" ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                        College Email / Roll Number
+                      </label>
+                      <input
+                        type="text"
+                        value={forgotIdentifier}
+                        onChange={(e) => setForgotIdentifier(e.target.value)}
+                        placeholder="Username or Register Number"
+                        required
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors font-mono"
+                      />
+                      <p className="text-[11px] text-zinc-500 mt-1.5 leading-relaxed">
+                        A secure 6-digit recovery OTP will be sent to your registered @bvcgroup.in mailbox.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                          Roll Number / Institutional Email
+                        </label>
+                        <input
+                          type="text"
+                          value={forgotIdentifier}
+                          onChange={(e) => setForgotIdentifier(e.target.value)}
+                          placeholder="Username or Register Number"
+                          required
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                          Registered Mobile Number
+                        </label>
+                        <input
+                          type="tel"
+                          value={forgotPhone}
+                          onChange={(e) => setForgotPhone(e.target.value)}
+                          placeholder="e.g. 9876543210 (10 digits)"
+                          required
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors font-mono"
+                        />
+                        <p className="text-[11px] text-zinc-500 mt-1.5 leading-relaxed">
+                          Mobile recovery is only permitted for phone numbers already verified on your account.
+                        </p>
+                      </div>
+                    </>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={forgotLoading || !forgotIdentifier.trim()}
+                    className="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-violet-600/30"
+                  >
+                    {forgotLoading ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Sending Recovery Code...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowRight className="w-4 h-4" />
+                        <span>Send Recovery Code</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* STEP 2: VERIFY RECOVERY OTP */}
+            {forgotStep === "OTP" && (
+              <form onSubmit={handleForgotSubmit} className="space-y-4">
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  Enter the 6-digit recovery code dispatched to:
+                  <br />
+                  <strong className="text-violet-400 font-mono">{forgotTargetEmail}</strong>
+                </p>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                    Recovery OTP
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ""))}
+                    placeholder="• • • • • •"
+                    required
+                    autoFocus
+                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-violet-500 rounded-xl px-4 py-3 text-center text-xl font-mono tracking-widest text-white placeholder-zinc-600 focus:outline-none transition-colors"
+                  />
+                  <p className="text-[11px] text-zinc-500 mt-1.5 text-center">
+                    Code expires in 5 minutes. Max 5 verification attempts.
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={forgotLoading || forgotOtp.trim().length !== 6}
+                  className="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-violet-600/30"
+                >
+                  {forgotLoading ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Verifying Code...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Verify Code & Proceed</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-between pt-2 border-t border-zinc-800 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotStep("INPUT");
+                      setForgotError(null);
+                    }}
+                    className="text-zinc-400 hover:text-zinc-200 transition-colors"
+                  >
+                    ← Change Method
+                  </button>
+                  <button
+                    type="button"
+                    disabled={forgotCooldown > 0 || forgotLoading}
+                    onClick={() => {
+                      setForgotStep("INPUT");
+                      handleForgotSubmit(new Event("submit"));
+                    }}
+                    className="text-violet-400 hover:text-violet-300 disabled:opacity-50 transition-colors flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>
+                      {forgotCooldown > 0 ? `Resend in ${forgotCooldown}s` : "Resend Code"}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* STEP 3: RESET PASSWORD FORM */}
+            {forgotStep === "RESET" && (
+              <form onSubmit={handleForgotSubmit} className="space-y-4">
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  Identity successfully verified for <strong className="text-violet-400 font-mono">{forgotTargetEmail}</strong>.
+                  Please create your new password.
+                </p>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                    New Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showForgotNewPwd ? "text" : "password"}
+                      value={forgotNewPassword}
+                      onChange={(e) => setForgotNewPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      required
+                      minLength={6}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotNewPwd(!showForgotNewPwd)}
+                      className="absolute right-3 top-2.5 text-zinc-500 hover:text-zinc-300 transition-colors"
+                    >
+                      {showForgotNewPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showForgotConfirmPwd ? "text" : "password"}
+                      value={forgotConfirmPassword}
+                      onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      required
+                      minLength={6}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition-colors pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotConfirmPwd(!showForgotConfirmPwd)}
+                      className="absolute right-3 top-2.5 text-zinc-500 hover:text-zinc-300 transition-colors"
+                    >
+                      {showForgotConfirmPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={forgotLoading || !forgotNewPassword || forgotNewPassword !== forgotConfirmPassword}
+                  className="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-violet-600/30"
+                >
+                  {forgotLoading ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Updating Password...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>Set New Password & Complete</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+
+            {/* STEP 4: SUCCESS CONFIRMATION */}
+            {forgotStep === "SUCCESS" && (
+              <div className="text-center py-4 space-y-4">
+                <div className="w-14 h-14 mx-auto rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                  <CheckCircle2 className="w-8 h-8" />
+                </div>
+                <div>
+                  <h4 className="text-lg font-bold text-white">Password Updated!</h4>
+                  <p className="text-xs text-zinc-300 mt-1 max-w-xs mx-auto">
+                    Your institutional password has been securely reset. We have pre-filled your new credentials.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsForgotModalOpen(false)}
+                  className="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition-all cursor-pointer shadow-lg shadow-violet-600/30"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

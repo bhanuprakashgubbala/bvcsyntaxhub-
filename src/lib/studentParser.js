@@ -256,7 +256,7 @@ export function parseRegistrationNumber(input) {
     return {
       isValid: true,
       rollNumber: parsed.registerNumber,
-      fullName: parsed.registerNumber,
+      fullName: 'Student',
       studentId: parsed.registerNumber,
       branchName: parsed.branchName,
       branchShort: parsed.branchShort,

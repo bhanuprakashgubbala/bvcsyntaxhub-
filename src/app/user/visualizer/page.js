@@ -49,6 +49,7 @@ const ALGORITHMS = {
 };
 
 export default function VisualizerPage() {
+  const [algoDict, setAlgoDict] = useState(ALGORITHMS);
   const [selectedAlgo, setSelectedAlgo] = useState("bubbleSort");
   const [showVideoModal, setShowVideoModal] = useState(false);
   const [arraySize, setArraySize] = useState(16);
@@ -65,6 +66,32 @@ export default function VisualizerPage() {
 
   const pauseRef = useRef(false);
   const cancelRef = useRef(false);
+
+  useEffect(() => {
+    const studentId = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-id') || localStorage.getItem('nextgen-user-id') || '') : '';
+    const branch = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-branch') || '') : '';
+    const section = typeof window !== 'undefined' ? (localStorage.getItem('bvcec-user-section') || '') : '';
+
+    fetch(`/api/learning-hub/content?module=visualizerTechniques&studentId=${encodeURIComponent(studentId)}&branch=${encodeURIComponent(branch)}&section=${encodeURIComponent(section)}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && data.visualizerTechniques?.techniques?.length) {
+          const merged = { ...ALGORITHMS };
+          data.visualizerTechniques.techniques.forEach(t => {
+            const key = t.id || t.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+            merged[key] = {
+              name: t.name,
+              timeComplexity: t.timeComplexity || 'O(n log n)',
+              spaceComplexity: t.spaceComplexity || 'O(1)',
+              description: t.description || 'Algorithm simulation technique.',
+              youtubeId: t.youtubeId || 'xli_FI7CuzA'
+            };
+          });
+          setAlgoDict(merged);
+        }
+      })
+      .catch(e => console.warn('Could not fetch techniques:', e));
+  }, []);
 
   // Generate random array
   const generateRandomArray = (size = arraySize) => {
@@ -233,7 +260,7 @@ export default function VisualizerPage() {
 
         {/* Algorithm selector pills */}
         <div className="flex items-center gap-1.5 bg-zinc-900 p-1 rounded-xl border border-zinc-800 overflow-x-auto">
-          {Object.keys(ALGORITHMS).map((key) => (
+          {Object.keys(algoDict).map((key) => (
             <button
               key={key}
               onClick={() => {
@@ -246,7 +273,7 @@ export default function VisualizerPage() {
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
-              {ALGORITHMS[key].name}
+              {algoDict[key]?.name || key}
             </button>
           ))}
         </div>
@@ -258,15 +285,15 @@ export default function VisualizerPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-zinc-800">
           <div>
             <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold text-zinc-50">{ALGORITHMS[selectedAlgo].name}</h2>
+              <h2 className="text-xl font-bold text-zinc-50">{(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).name}</h2>
               <span className="px-2.5 py-0.5 bg-violet-500/10 text-violet-400 border border-violet-500/20 rounded-full text-xs font-mono font-bold">
-                Time: {ALGORITHMS[selectedAlgo].timeComplexity}
+                Time: {(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).timeComplexity}
               </span>
               <span className="px-2.5 py-0.5 bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 rounded-full text-xs font-mono font-bold">
-                Space: {ALGORITHMS[selectedAlgo].spaceComplexity}
+                Space: {(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).spaceComplexity}
               </span>
             </div>
-            <p className="text-xs text-zinc-400 mt-1 max-w-xl">{ALGORITHMS[selectedAlgo].description}</p>
+            <p className="text-xs text-zinc-400 mt-1 max-w-xl">{(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).description}</p>
           </div>
 
           <div className="flex items-center gap-4">
@@ -391,7 +418,7 @@ export default function VisualizerPage() {
               <div className="flex items-center gap-2">
                 <Youtube className="w-5 h-5 text-red-500" />
                 <h3 className="font-bold text-zinc-50 text-base">
-                  {ALGORITHMS[selectedAlgo].name} Masterclass Video
+                  {(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).name} Masterclass Video
                 </h3>
               </div>
               <button
@@ -405,15 +432,15 @@ export default function VisualizerPage() {
             <div className="w-full bg-black rounded-2xl overflow-hidden aspect-video border border-zinc-800 shadow-xl">
               <iframe
                 className="w-full h-full"
-                src={`https://www.youtube.com/embed/${ALGORITHMS[selectedAlgo].youtubeId}?autoplay=1&rel=0`}
-                title={`${ALGORITHMS[selectedAlgo].name} Video`}
+                src={`https://www.youtube.com/embed/${(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).youtubeId}?autoplay=1&rel=0`}
+                title={`${(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).name} Video`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
               />
             </div>
 
             <div className="flex items-center justify-between text-xs text-zinc-400 pt-2">
-              <span>Time Complexity: <strong className="text-amber-400 font-mono">{ALGORITHMS[selectedAlgo].timeComplexity}</strong></span>
+              <span>Time Complexity: <strong className="text-amber-400 font-mono">{(algoDict[selectedAlgo] || ALGORITHMS.bubbleSort).timeComplexity}</strong></span>
               <button
                 onClick={() => setShowVideoModal(false)}
                 className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xl font-semibold cursor-pointer"

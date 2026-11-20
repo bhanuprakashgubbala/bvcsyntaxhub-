@@ -19,12 +19,14 @@ export async function executeDefaultServer(code, langKey, stdin, { timeoutMs = 1
   if (isLocalExecutionSupported(langKey)) {
     try {
       const localRes = await executeLocalCode(processedCode, langKey, stdin, { timeoutMs: Math.min(timeoutMs, 6000) });
-      return {
-        ...localRes,
-        serverId: 'default',
-        serverName: 'Default Server',
-        engineDetail: 'Default Server (Ultra-Fast Native Sandbox)'
-      };
+      if (localRes && !localRes.output?.includes('Process Launch Error')) {
+        return {
+          ...localRes,
+          serverId: 'default',
+          serverName: 'Default Server',
+          engineDetail: 'Default Server (Ultra-Fast Native Sandbox)'
+        };
+      }
     } catch (localErr) {
       console.warn('[Default Server local execution fallback]:', localErr.message);
     }
