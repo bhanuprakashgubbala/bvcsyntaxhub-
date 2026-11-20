@@ -36,7 +36,7 @@ export async function executeLocalCode(code, langKey, stdin = '', { timeoutMs = 
   const cmd = isPython ? (process.platform === 'win32' ? 'python' : 'python3') : process.execPath;
   const args = isPython ? ['-u', filePath] : [filePath];
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let stdoutData = '';
     let stderrData = '';
     let isTimedOut = false;
