@@ -434,6 +434,8 @@ function CodespaceContent() {
   });
   const [currentPromptInput, setCurrentPromptInput] = useState("");
   const [interactiveBanner, setInteractiveBanner] = useState("");
+  const [compileErrorOutput, setCompileErrorOutput] = useState("");
+  const [runtimeErrorOutput, setRuntimeErrorOutput] = useState("");
   const terminalInputRef = useRef(null);
   const inlineInputRef = useRef(null);
 
@@ -1085,6 +1087,17 @@ function CodespaceContent() {
       navigator.clipboard.writeText(output);
       setIsCopiedOutput(true);
       setTimeout(() => setIsCopiedOutput(false), 2000);
+    }
+  };
+
+  
+  const handleResetToTemplate = () => {
+    if (!activeFile) return;
+    const defaultTemplate = dynamicDefaultCode[activeFile.language] || DEFAULT_CODE[activeFile.language] || "";
+    if (window.confirm(`Reset "${activeFile.name}" to standard default ${activeFile.language.toUpperCase()} template?`)) {
+      setFileSystem(prev => updateFileCode(prev, activeFile.id, defaultTemplate));
+      setAiNotification(`🔄 Reset "${activeFile.name}" to default template.`);
+      setTimeout(() => setAiNotification(""), 2500);
     }
   };
 
