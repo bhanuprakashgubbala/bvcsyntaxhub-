@@ -9,7 +9,8 @@ import {
   FilePlus, 
   Search, 
   RefreshCw, 
-  Minimize2, 
+  Minimize2,
+  Maximize2, 
   Play, 
   FileCode2, 
   FolderOpen, 
@@ -60,7 +61,13 @@ import {
   Download,
   AlertTriangle,
   History,
-  FileCheck
+  FileCheck,
+  Target,
+  Square,
+  PanelBottom,
+  PanelRight,
+  Columns,
+  Rows
 } from 'lucide-react';
 import AIChatDrawer from '@/components/AIChatDrawer';
 import { analyzeCode } from '@/utils/codeAnalyzer';
@@ -146,6 +153,13 @@ function CodespaceContent() {
 
   // Academic Lab Task & Observation States
   const [activeTaskId, setActiveTaskId] = useState(queryTaskId || null);
+
+  useEffect(() => {
+    if (activeTaskId) {
+      setIsRightPanelOpen(true);
+      setRightPanelTab('problem');
+    }
+  }, [activeTaskId]);
   const [activeTask, setActiveTask] = useState(null);
   const [activeObservation, setActiveObservation] = useState(null);
   const [isTaskLoading, setIsTaskLoading] = useState(false);
@@ -193,6 +207,13 @@ function CodespaceContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);
 
+  // Pro IDE Layout Configuration: Bottom dock (VS Code standard) vs Right dock (Split view)
+  const [terminalDock, setTerminalDock] = useState('bottom'); // 'bottom' | 'right'
+  const [terminalHeight, setTerminalHeight] = useState(250);   // Height in px for bottom terminal
+  const [isTerminalOpen, setIsTerminalOpen] = useState(true);
+  const [isRightPanelOpen, setIsRightPanelOpen] = useState(false);
+  const [activeActivity, setActiveActivity] = useState('explorer'); // 'explorer' | 'problem' | 'ai' | 'terminal' | 'settings'
+
   // Draggable Slot Space Occupancy States (Files, Coding Notepad & Output Slide)
   const [sidebarWidth, setSidebarWidth] = useState(220); // Files slot width in px
   const [outputWidth, setOutputWidth] = useState(420);   // Output slide slot width in px
@@ -207,6 +228,13 @@ function CodespaceContent() {
     try {
       const savedSidebar = localStorage.getItem('bvcec-codespace-sidebar-width');
       const savedOutput = localStorage.getItem('bvcec-codespace-output-width');
+      const savedDock = localStorage.getItem('bvcec-codespace-terminal-dock');
+      if (savedDock === 'bottom' || savedDock === 'right') setTerminalDock(savedDock);
+      const savedHeight = localStorage.getItem('bvcec-codespace-terminal-height');
+      if (savedHeight) {
+        const th = parseInt(savedHeight, 10);
+        if (!isNaN(th) && th >= 120 && th <= 600) setTerminalHeight(th);
+      }
       if (savedSidebar) {
         const sw = parseInt(savedSidebar, 10);
         if (!isNaN(sw) && sw >= 140 && sw <= 500) setSidebarWidth(sw);
@@ -232,6 +260,17 @@ function CodespaceContent() {
     setActiveResizer('sidebar');
   };
 
+  const startResizingTerminalHeight = (e) => {
+    e.preventDefault();
+    setActiveResizer('terminal-height');
+  };
+
+  const handleStopExecution = () => {
+    setIsRunning(false);
+    setOutput(prev => (prev ? `${prev}\n\n[Execution halted by user]` : '[Execution halted by user]'));
+    setExitCode(130);
+  };
+
   const startResizingOutput = (e) => {
     e.preventDefault();
     setActiveResizer('output');
@@ -248,6 +287,10 @@ function CodespaceContent() {
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const newWidth = Math.max(140, Math.min(480, clientX - rect.left));
         setSidebarWidth(Math.round(newWidth));
+      } else if (activeResizer === 'terminal-height') {
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const newHeight = Math.max(120, Math.min(550, rect.bottom - clientY));
+        setTerminalHeight(Math.round(newHeight));
       } else if (activeResizer === 'output') {
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const maxOut = Math.max(260, rect.width - (isExplorerOpen ? sidebarWidth : 0) - 260);
@@ -1642,6 +1685,8 @@ function CodespaceContent() {
     const cleanExplicitStdin = (typeof explicitStdin === 'string') ? explicitStdin : null;
     const cleanPromptPrefix = (Array.isArray(promptPrefix) || typeof promptPrefix === 'string') ? promptPrefix : null;
     const effectiveStdin = cleanExplicitStdin !== null ? cleanExplicitStdin : (typeof stdin === 'string' ? stdin : '');
+    if (terminalDock === 'bottom' && !isTerminalOpen) setIsTerminalOpen(true);
+    if (terminalDock === 'right' && isOutputCollapsed) setIsOutputCollapsed(false);
 
     const fileLang = activeFile.language || getLanguageFromFilename(activeFile.name) || 'java';
     let codeToExecute = activeFile.code;
@@ -2453,185 +2498,118 @@ function CodespaceContent() {
 
       {/* ACADEMIC LAB TASK PRO HEADER BANNER (WHEN ACTIVE) */}
       {activeTask ? (
-        <div className="rounded-2xl bg-gradient-to-r from-[#121324] via-[#0E1019] to-[#121526] border border-violet-500/35 p-4 shadow-xl space-y-3 relative overflow-hidden">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex items-center flex-wrap gap-2">
-              <Link 
-                href="/user/tasks"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 text-xs font-semibold transition-colors cursor-pointer shadow-sm"
-                title="Return to Tasks Directory"
+        <div className="h-10 px-3 bg-gradient-to-r from-[#121326] via-[#0E1019] to-[#121526] border border-violet-500/30 rounded-xl flex items-center justify-between gap-2 text-xs shadow-md shrink-0">
+          <div className="flex items-center gap-2 truncate min-w-0">
+            <Link 
+              href="/user/tasks"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+              title="Return to Tasks Directory"
+            >
+              <ArrowLeft className="w-3 h-3 text-violet-400" />
+              <span className="hidden sm:inline">Tasks</span>
+            </Link>
+
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/35 font-mono flex items-center gap-1 shrink-0">
+              <Building className="w-2.5 h-2.5 text-violet-400" />
+              Exp {activeTask.experimentNumber}
+            </span>
+
+            <span className="font-semibold text-zinc-100 truncate max-w-[280px]">
+              {activeTask.title}
+            </span>
+
+            {/* Task Selector Dropdown */}
+            {availableTasks.length > 1 && (
+              <select 
+                value={activeTaskId || ''}
+                onChange={(e) => setActiveTaskId(e.target.value || null)}
+                className="hidden lg:inline bg-zinc-950/90 text-[11px] text-zinc-300 border border-zinc-800 rounded-lg px-2 py-0.5 font-medium focus:outline-none cursor-pointer max-w-[180px] truncate"
               >
-                <ArrowLeft className="w-3.5 h-3.5 text-violet-400" />
-                <span>All Tasks</span>
-              </Link>
-
-              <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/35 font-mono shadow-sm flex items-center gap-1.5">
-                <Building className="w-3 h-3 text-violet-400" />
-                BVCEC CSE • Exp {activeTask.experimentNumber}
-              </span>
-
-              {/* Task Selector Dropdown */}
-              {availableTasks.length > 0 && (
-                <div className="flex items-center gap-1.5 bg-zinc-950/90 px-2.5 py-1 rounded-xl border border-zinc-800 text-xs shadow-sm">
-                  <ListTodo className="w-3.5 h-3.5 text-violet-400" />
-                  <select 
-                    value={activeTaskId || ''}
-                    onChange={(e) => setActiveTaskId(e.target.value || null)}
-                    className="bg-transparent text-xs text-zinc-200 font-semibold focus:outline-none cursor-pointer max-w-[210px] truncate"
-                  >
-                    {availableTasks.map(t => (
-                      <option key={t.id} value={t.id} className="bg-zinc-900 text-zinc-200">
-                        Exp {t.experimentNumber}: {t.title} ({t.subject})
-                      </option>
-                    ))}
-                    <option value="" className="bg-zinc-900 text-zinc-400">
-                      -- Free Workspace (No Task) --
-                    </option>
-                  </select>
-                </div>
-              )}
-
-              {/* Observation Pipeline Status Badge */}
-              {activeObservation?.status === 'APPROVED' || activeObservation?.status === 'EVALUATED' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.2)]">
-                  <Award className="w-3.5 h-3.5 text-emerald-400" />
-                  Approved by Faculty: {activeObservation.facultyFinalMarks ?? activeObservation.marksAwarded} / {activeTask.maxMarks || 10} Marks
-                </span>
-              ) : activeObservation?.status === 'CORRECTION_REQUIRED' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_12px_rgba(245,158,11,0.2)] animate-pulse">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                  Correction Required by Faculty
-                </span>
-              ) : activeObservation?.status === 'RESUBMITTED' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40">
-                  <RefreshCw className="w-3.5 h-3.5 text-blue-400" />
-                  Resubmitted (Pending Review)
-                </span>
-              ) : activeObservation?.status === 'SUBMITTED_FOR_EVALUATION' || activeObservation?.status === 'SUBMITTED' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-violet-500/20 text-violet-300 border border-violet-500/40 shadow-[0_0_12px_rgba(139,92,246,0.2)]">
-                  <CheckCheck className="w-3.5 h-3.5 text-violet-400" />
-                  Submitted for Evaluation {activeObservation.aiRecommendedMarks ? `(AI: ${activeObservation.aiRecommendedMarks}/10)` : ''}
-                </span>
-              ) : isExecutionSuccessful ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                  Execution Successful (Exit 0)
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-zinc-800 text-zinc-400 border border-zinc-700">
-                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
-                  Coding in Progress
-                </span>
-              )}
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowTaskInstructions(!showTaskInstructions)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 text-xs font-semibold transition-all cursor-pointer shadow-sm"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-violet-400" />
-                <span>{showTaskInstructions ? 'Hide Manual' : 'Problem Statement'}</span>
-                <ChevronDown className={`w-3 h-3 transition-transform ${showTaskInstructions ? 'rotate-180' : ''}`} />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                disabled={isSubmittingObservation}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 text-xs font-semibold transition-all cursor-pointer shadow-sm"
-                title="Save draft of your code & observation"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSubmittingObservation ? 'animate-spin text-violet-400' : 'text-zinc-400'}`} />
-                <span>Save Draft</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleOpenObservationModal}
-                className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-[0_0_15px_rgba(139,92,246,0.35)] transition-all cursor-pointer"
-                title={!isExecutionSuccessful && !activeObservation ? "Execute code successfully first" : "Open Digital Observation Form"}
-              >
-                <FileCheck className="w-3.5 h-3.5" />
-                <span>
-                  {activeObservation?.status === 'APPROVED' ? 'View Approved Observation ➔' : 
-                   activeObservation?.status === 'CORRECTION_REQUIRED' ? 'Resubmit Observation ➔' :
-                   activeObservation ? 'Review Observation ➔' : 'Digital Observation Form ➔'}
-                </span>
-              </button>
-            </div>
+                {availableTasks.map(t => (
+                  <option key={t.id} value={t.id} className="bg-zinc-900 text-zinc-200">
+                    Exp {t.experimentNumber}: {t.title}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
-          {/* Task Info Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-4 pt-2 border-t border-zinc-800/80 text-xs">
-            <div className="flex items-center gap-2">
-              <h2 className="text-white font-extrabold text-sm tracking-tight flex items-center gap-1.5">
-                <Code2 className="w-4 h-4 text-violet-400" />
-                {activeTask.title}
-              </h2>
-              <span className="text-zinc-600">•</span>
-              <span className="text-violet-300 font-semibold">
-                {activeTask.subject?.name} ({activeTask.subject?.code})
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-zinc-400 font-mono text-[11px]">
-              <span className="flex items-center gap-1">
-                <User className="w-3 h-3 text-violet-400" />
-                Faculty: <strong className="text-zinc-200">{activeTask.faculty?.fullName}</strong>
-              </span>
-              <span className="text-zinc-700">•</span>
-              <span className="flex items-center gap-1">
-                <Building className="w-3 h-3 text-indigo-400" />
-                Section: <strong className="text-zinc-200">{activeTask.section?.name}</strong>
-              </span>
-              <span className="text-zinc-700">•</span>
-              <span className="flex items-center gap-1">
-                <Clock className="w-3 h-3 text-amber-400" />
-                Deadline: <strong className="text-zinc-200">{new Date(activeTask.closeTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</strong>
-              </span>
-              <span className="text-zinc-700">•</span>
-              <span className="flex items-center gap-1">
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Observation Pipeline Status Badge */}
+            {activeObservation?.status === 'APPROVED' || activeObservation?.status === 'EVALUATED' ? (
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                 <Award className="w-3 h-3 text-emerald-400" />
-                Evaluation Scale: <strong className="text-emerald-300">10 Marks</strong>
+                Approved: {activeObservation.facultyFinalMarks ?? activeObservation.marksAwarded} / {activeTask.maxMarks || 10} M
               </span>
-            </div>
-          </div>
+            ) : activeObservation?.status === 'CORRECTION_REQUIRED' ? (
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse">
+                <AlertTriangle className="w-3 h-3 text-amber-400" />
+                Correction Required
+              </span>
+            ) : activeObservation?.status === 'RESUBMITTED' ? (
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40">
+                <RefreshCw className="w-3 h-3 text-blue-400" />
+                Resubmitted
+              </span>
+            ) : activeObservation?.status === 'SUBMITTED_FOR_EVALUATION' || activeObservation?.status === 'SUBMITTED' ? (
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+                <Clock className="w-3 h-3 text-indigo-400" />
+                Pending Evaluation
+              </span>
+            ) : (
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-zinc-900 text-zinc-400 border border-zinc-800">
+                Not Submitted
+              </span>
+            )}
 
-          {/* Expandable Instructions Panel */}
-          {showTaskInstructions && (
-            <div className="p-4 rounded-xl bg-zinc-950/90 border border-zinc-800 text-xs space-y-2 animate-in fade-in duration-150">
-              <div className="font-bold text-violet-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                <BookOpen className="w-3.5 h-3.5 text-violet-400" />
-                <span>Experiment Instructions & Problem Specification:</span>
-              </div>
-              <p className="text-zinc-200 whitespace-pre-wrap leading-relaxed font-sans">
-                {activeTask.instructions || activeTask.description || 'Implement the algorithm, test boundary conditions, and verify your output using the compiler.'}
-              </p>
-              {activeTask.aim && (
-                <div className="pt-2 border-t border-zinc-900 text-zinc-400">
-                  <strong className="text-zinc-300">Faculty Aim:</strong> {activeTask.aim}
-                </div>
-              )}
-            </div>
-          )}
+            {/* Toggle Problem Details in Right Panel */}
+            <button
+              onClick={() => {
+                if (isRightPanelOpen && rightPanelTab === 'problem') {
+                  setIsRightPanelOpen(false);
+                } else {
+                  setIsRightPanelOpen(true);
+                  setRightPanelTab('problem');
+                  setActiveActivity('problem');
+                }
+                setTimeout(() => editorRef.current?.layout(), 50);
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 rounded-lg text-[11px] font-bold transition-all cursor-pointer"
+              title="View Experiment Instructions & Problem Specification"
+            >
+              <BookOpen className="w-3 h-3 text-violet-400" />
+              <span className="hidden sm:inline">Problem Details</span>
+            </button>
+
+            {/* Open Observation Modal */}
+            <button
+              onClick={handleOpenObservationModal}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                isExecutionSuccessful
+                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 text-white shadow-[0_0_12px_rgba(139,92,246,0.4)]'
+                  : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800'
+              }`}
+              title="Open Digital Lab Observation Document"
+            >
+              <FileCheck className="w-3 h-3 text-violet-300" />
+              <span>Observation</span>
+            </button>
+          </div>
         </div>
       ) : availableTasks.length > 0 ? (
-        <div className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#121320] to-[#0d0f17] border border-zinc-800/80 flex items-center justify-between text-xs shadow-md">
+        <div className="h-9 px-3 rounded-xl bg-gradient-to-r from-[#121320] to-[#0d0f17] border border-zinc-800/80 flex items-center justify-between text-xs shadow-md shrink-0">
           <div className="flex items-center gap-2 text-zinc-300">
-            <ListTodo className="w-4 h-4 text-violet-400" />
-            <span>You have <strong>{availableTasks.length}</strong> assigned lab experiments for your section.</span>
+            <ListTodo className="w-3.5 h-3.5 text-violet-400" />
+            <span>You have <strong>{availableTasks.length}</strong> assigned lab experiments.</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-zinc-500 font-medium">Select Experiment:</span>
+            <span className="text-zinc-500 text-[11px]">Select Experiment:</span>
             <select
               value=""
               onChange={(e) => {
                 if (e.target.value) setActiveTaskId(e.target.value);
               }}
-              className="bg-zinc-950 text-violet-300 border border-zinc-800 rounded-xl px-3 py-1 text-xs font-semibold focus:outline-none cursor-pointer"
+              className="bg-zinc-950 text-violet-300 border border-zinc-800 rounded-lg px-2 py-0.5 text-xs font-semibold focus:outline-none cursor-pointer"
             >
               <option value="">Choose Lab Task...</option>
               {availableTasks.map(t => (
@@ -3029,41 +3007,52 @@ function CodespaceContent() {
       )}
 
       {/* MAIN PRO IDE CONTAINER */}
-      <div className={`flex flex-col border border-white/[0.08] overflow-hidden bg-[#07080C] shadow-[0_12px_60px_rgba(0,0,0,0.85)] font-sans text-sm rounded-2xl ${isFullscreen ? 'fixed inset-0 z-[9999] rounded-none h-screen w-screen' : 'relative h-[calc(100vh-130px)] min-h-[600px]'}`}>
+      <div className={`flex flex-col border border-white/[0.08] overflow-hidden bg-[#07080C] shadow-[0_12px_60px_rgba(0,0,0,0.85)] font-sans text-sm rounded-2xl ${
+        isFullscreen ? 'fixed inset-0 z-[9999] rounded-none h-screen w-screen' : 'relative h-[calc(100vh-95px)] min-h-[640px]'
+      }`}>
         
         {/* PRO COMMAND CENTER / TOP NAVIGATION BAR */}
-        <div className="h-12 border-b border-white/[0.08] bg-[#0A0C13]/90 backdrop-blur-md flex items-center justify-between px-3 gap-2 shrink-0 z-20 select-none">
+        <div className="h-11 border-b border-white/[0.08] bg-[#0A0C13] flex items-center justify-between px-3 gap-2 shrink-0 z-20 select-none">
           
-          {/* Left: Branding & Status */}
+          {/* Left: Branding & Breadcrumbs */}
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              onClick={() => setIsExplorerOpen(!isExplorerOpen)}
-              className={`p-1.5 rounded-xl border transition-all cursor-pointer ${
-                isExplorerOpen 
-                  ? 'bg-violet-600/20 text-violet-300 border-violet-500/30' 
-                  : 'bg-zinc-900/80 text-zinc-400 border-white/[0.06] hover:text-white hover:bg-zinc-800'
-              }`}
-              title={isExplorerOpen ? "Hide File Explorer" : "Show File Explorer"}
-            >
-              <Folder className="w-4 h-4" />
-            </button>
-
             <div className="flex items-center gap-2">
-              <span className="font-extrabold text-xs tracking-tight text-white flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-                <span className="hidden sm:inline bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
-                  BVCEC Pro IDE
-                </span>
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-violet-600 via-indigo-600 to-emerald-400 flex items-center justify-center shadow-[0_0_12px_rgba(139,92,246,0.35)] shrink-0">
+                <Code2 className="w-3.5 h-3.5 text-white" />
+              </div>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-1.5 leading-none">
+                  <span className="font-extrabold text-[11px] tracking-wider text-white">
+                    BVC SYNTAX HUB
+                  </span>
+                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 font-mono">
+                    IDE
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Breadcrumbs */}
+            <div className="hidden md:flex items-center gap-1.5 text-xs text-zinc-500 pl-2 border-l border-white/[0.08]">
+              <span className="text-zinc-400 font-medium truncate max-w-[140px]">
+                {activeTask ? (activeTask.title || 'Academic Task') : 'Institutional Lab'}
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hidden md:inline flex items-center gap-1 shadow-[0_0_10px_rgba(16,185,129,0.15)]">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                <span>Cluster Online • 12ms</span>
+              <ChevronRight className="w-3 h-3 text-zinc-600" />
+              <span className="text-zinc-200 font-semibold flex items-center gap-1 font-mono truncate max-w-[150px]">
+                {activeFile ? (
+                  <>
+                    <span className={`w-1.5 h-1.5 rounded-full ${activeLangConfig.dot}`} />
+                    {activeFile.name}
+                  </>
+                ) : (
+                  'untitled'
+                )}
               </span>
             </div>
           </div>
 
-          {/* Center / Right: Multi-Server Selection, Language Dropdown, Run Button & Tools */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+          {/* Center / Right: Multi-Server, Language, Actions, Run, Stop, Fullscreen */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
             
             {/* Multi-Server Selection Dropdown */}
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900/90 border border-white/[0.08] rounded-xl text-xs shrink-0 shadow-sm hover:border-zinc-700 transition-colors">
@@ -3086,12 +3075,12 @@ function CodespaceContent() {
             <button
               type="button"
               onClick={() => setAutoFallback(!autoFallback)}
-              className={`hidden lg:flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+              className={`hidden xl:flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
                 autoFallback 
                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-[0_0_12px_rgba(16,185,129,0.15)]' 
                   : 'bg-zinc-900 text-zinc-500 border-zinc-800 hover:text-zinc-300'
               }`}
-              title="When enabled, if the primary server fails or is rate-limited, the system automatically falls back to secondary servers."
+              title="Auto Failover: If primary fails, secondary takes over automatically"
             >
               <ShieldCheck className={`w-3.5 h-3.5 ${autoFallback ? 'text-emerald-400' : 'text-zinc-500'}`} />
               <span>Backup: {autoFallback ? 'ON' : 'OFF'}</span>
@@ -3099,15 +3088,24 @@ function CodespaceContent() {
 
             {/* Language Selection Dropdown */}
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-900/90 border border-white/[0.08] rounded-xl text-xs shrink-0 shadow-sm hover:border-zinc-700 transition-colors">
-              <span className={`w-2 h-2 rounded-full ${activeLangConfig.dot} shadow-[0_0_8px_currentColor]`} />
-              <select 
-                value={activeFile ? activeFile.language : "python"}
+              <span className={`w-2 h-2 rounded-full ${activeLangConfig.dot}`} />
+              <select
+                value={activeFile?.language || "python"}
                 onChange={handleLanguageDropdownChange}
                 disabled={!activeFile}
-                className="text-xs bg-transparent text-zinc-100 font-semibold focus:outline-none cursor-pointer pr-1 disabled:opacity-50"
+                className="bg-transparent text-xs text-zinc-100 font-semibold focus:outline-none cursor-pointer pr-1 disabled:opacity-50"
                 title="Select Programming Language"
               >
-                {(dynamicLanguages.length > 0 ? dynamicLanguages : Object.keys(dynamicLangNames).map(id => ({ id, name: dynamicLangNames[id] }))).map(lang => (
+                {(dynamicLanguages.length > 0 ? dynamicLanguages : [
+                  { id: "c", name: "C (GCC 13.2)" },
+                  { id: "cpp", name: "C++ (G++ 13.2)" },
+                  { id: "java", name: "Java (OpenJDK 22)" },
+                  { id: "python", name: "Python (3.10)" },
+                  { id: "javascript", name: "JavaScript (Node 20)" },
+                  { id: "typescript", name: "TypeScript 5.6" },
+                  { id: "go", name: "Go 1.23" },
+                  { id: "rust", name: "Rust 1.81" }
+                ]).map((lang) => (
                   <option key={lang.id} value={lang.id} className="bg-[#10121a] text-zinc-200">
                     {lang.name}
                   </option>
@@ -3126,6 +3124,42 @@ function CodespaceContent() {
               <span className="hidden sm:inline">{isSaving ? 'Saving...' : 'Save'}</span>
             </button>
 
+            {/* Smart AI Actions: Auto Fix & Optimize */}
+            <button
+              onClick={handleOpenAutoFix}
+              disabled={isAiActionLoading || !activeFile}
+              className="hidden lg:flex items-center gap-1 px-2.5 py-1 bg-violet-600/15 hover:bg-violet-600/25 text-violet-300 border border-violet-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              title="Auto Fix: AI analyzes errors and suggests fixes"
+            >
+              <Wrench className="w-3.5 h-3.5 text-violet-400" />
+              <span>Auto Fix</span>
+            </button>
+
+            <button
+              onClick={handleOpenOptimize}
+              disabled={isAiActionLoading || !activeFile}
+              className="hidden lg:flex items-center gap-1 px-2.5 py-1 bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              title="Optimize Code: Big-O analysis and efficiency boost"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-400" />
+              <span>Optimize</span>
+            </button>
+
+            {/* Terminal Dock Switcher */}
+            <button
+              onClick={() => {
+                const nextDock = terminalDock === 'bottom' ? 'right' : 'bottom';
+                setTerminalDock(nextDock);
+                try { localStorage.setItem('bvcec-codespace-terminal-dock', nextDock); } catch(e){}
+                setTimeout(() => editorRef.current?.layout(), 50);
+              }}
+              className="hidden md:flex items-center gap-1 px-2.5 py-1 bg-zinc-900/80 hover:bg-zinc-800 border border-white/[0.06] text-zinc-400 hover:text-zinc-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              title={`Switch Terminal Dock: Currently ${terminalDock === 'bottom' ? 'Bottom Dock' : 'Right Slide'}`}
+            >
+              {terminalDock === 'bottom' ? <PanelRight className="w-3.5 h-3.5 text-cyan-400" /> : <PanelBottom className="w-3.5 h-3.5 text-cyan-400" />}
+              <span className="hidden xl:inline">{terminalDock === 'bottom' ? 'Dock Right' : 'Dock Bottom'}</span>
+            </button>
+
             {/* Fullscreen Toggle */}
             <button
               onClick={() => setIsFullscreen(!isFullscreen)}
@@ -3135,23 +3169,13 @@ function CodespaceContent() {
               {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
             </button>
 
-            {/* AI Tutor Assistant Trigger */}
-            <button
-              onClick={() => setIsAiDrawerOpen(true)}
-              className="hidden md:flex items-center gap-1.5 px-3 py-1 bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 text-violet-300 hover:text-white border border-violet-500/30 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-[0_0_15px_rgba(139,92,246,0.15)] shrink-0"
-              title="Open AI Socratic Tutor Drawer"
-            >
-              <GraduationCap className="w-3.5 h-3.5 text-violet-400" />
-              <span>AI Tutor</span>
-            </button>
-
             {/* DIGITAL OBSERVATION QUICK ACTION (WHEN TASK IS ACTIVE) */}
             {activeTask && (
               <button
                 onClick={handleOpenObservationModal}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
                   isExecutionSuccessful
-                    ? 'bg-gradient-to-r from-violet-600/30 to-indigo-600/30 hover:from-violet-600/40 hover:to-indigo-600/40 text-violet-200 border border-violet-500/50 shadow-[0_0_15px_rgba(139,92,246,0.3)] animate-pulse'
+                    ? 'bg-gradient-to-r from-violet-600/30 to-indigo-600/30 hover:from-violet-600/40 hover:to-indigo-600/40 text-violet-200 border border-violet-500/50 shadow-[0_0_15px_rgba(139,92,246,0.3)]'
                     : 'bg-zinc-900/80 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-white/[0.06]'
                 }`}
                 title="Open Digital Lab Observation Document"
@@ -3164,19 +3188,39 @@ function CodespaceContent() {
               </button>
             )}
 
-            {/* STANDOUT PRO RUN BUTTON */}
-            <button 
-              onClick={() => handleRunCode()}
-              disabled={isRunning || !activeFile}
-              className="flex items-center gap-2 px-4 py-1.5 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 hover:from-emerald-400 hover:via-teal-300 hover:to-emerald-400 disabled:opacity-50 text-black rounded-xl text-xs font-black transition-all shadow-[0_0_25px_rgba(16,185,129,0.45)] hover:shadow-[0_0_35px_rgba(16,185,129,0.65)] active:scale-95 shrink-0 cursor-pointer disabled:cursor-not-allowed"
-              title="Run Code (Ctrl + Enter)"
-            >
-              <Play className={`w-3.5 h-3.5 fill-black ${isRunning ? 'animate-pulse' : ''}`} />
-              <span>{isRunning ? 'Running...' : 'Run'}</span>
-              <kbd className="hidden sm:inline text-[9px] bg-black/20 border border-black/30 px-1 py-0.5 rounded font-mono font-bold text-black/80">
-                Ctrl+↵
-              </kbd>
-            </button>
+            {/* RUN CODE & STOP ACTIONS */}
+            {isRunning ? (
+              <div className="flex items-center gap-1 shrink-0">
+                <button 
+                  disabled
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition-all shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+                >
+                  <div className="w-3 h-3 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
+                  <span>Running...</span>
+                </button>
+                <button
+                  onClick={handleStopExecution}
+                  className="flex items-center gap-1 px-2.5 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                  title="Stop execution"
+                >
+                  <Square className="w-3 h-3 fill-rose-400" />
+                  <span className="hidden sm:inline">Stop</span>
+                </button>
+              </div>
+            ) : (
+              <button 
+                onClick={() => handleRunCode()}
+                disabled={!activeFile}
+                className="flex items-center gap-2 px-4 py-1.5 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 hover:from-emerald-400 hover:via-teal-300 hover:to-emerald-400 disabled:opacity-50 text-black rounded-xl text-xs font-black transition-all shadow-[0_0_25px_rgba(16,185,129,0.45)] hover:shadow-[0_0_35px_rgba(16,185,129,0.65)] active:scale-95 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                title="Run Code (Ctrl + Enter)"
+              >
+                <Play className="w-3.5 h-3.5 fill-black" />
+                <span>Run</span>
+                <kbd className="hidden sm:inline text-[9px] bg-black/20 border border-black/30 px-1 py-0.5 rounded font-mono font-bold text-black/80">
+                  Ctrl+↵
+                </kbd>
+              </button>
+            )}
           </div>
         </div>
 
@@ -3185,13 +3229,139 @@ function CodespaceContent() {
           <div className="fixed inset-0 z-[100] cursor-col-resize select-none bg-transparent" />
         )}
 
-        {/* WORKSPACE MIDDLE BODY: EXPLORER + EDITOR + TERMINAL */}
+        {/* WORKSPACE MIDDLE BODY: ACTIVITY BAR + EXPLORER + EDITOR + CONSOLE + RIGHT PANEL */}
         <div 
           ref={workspaceBodyRef}
-          className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden relative"
+          className="flex-1 flex flex-row min-h-0 overflow-hidden relative"
         >
           
-          {/* SLOT 1: SIDEBAR EXPLORER (OUR FILES) */}
+          {/* VS CODE STYLE ACTIVITY BAR (44px) */}
+          <div className="w-11 bg-[#090A0F] border-r border-white/[0.08] flex flex-col items-center py-2.5 justify-between shrink-0 select-none z-10">
+            <div className="flex flex-col items-center gap-2 w-full">
+              {/* Explorer Toggle */}
+              <button
+                onClick={() => {
+                  setIsExplorerOpen(!isExplorerOpen);
+                  setActiveActivity('explorer');
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`relative p-2 rounded-xl transition-all cursor-pointer group w-9 h-9 flex items-center justify-center ${
+                  isExplorerOpen
+                    ? 'text-violet-400 bg-violet-500/15'
+                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/40'
+                }`}
+                title="File Explorer (Toggle)"
+              >
+                <Folder className="w-4 h-4" />
+                {isExplorerOpen && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-violet-500 shadow-[0_0_8px_rgba(139,92,246,0.8)]" />
+                )}
+              </button>
+
+              {/* Problem Details Toggle */}
+              <button
+                onClick={() => {
+                  if (isRightPanelOpen && rightPanelTab === 'problem') {
+                    setIsRightPanelOpen(false);
+                  } else {
+                    setIsRightPanelOpen(true);
+                    setRightPanelTab('problem');
+                    setActiveActivity('problem');
+                  }
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`relative p-2 rounded-xl transition-all cursor-pointer group w-9 h-9 flex items-center justify-center ${
+                  isRightPanelOpen && rightPanelTab === 'problem'
+                    ? 'text-violet-400 bg-violet-500/15'
+                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/40'
+                }`}
+                title="Problem / Experiment Details"
+              >
+                <BookOpen className="w-4 h-4" />
+                {isRightPanelOpen && rightPanelTab === 'problem' && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-violet-500 shadow-[0_0_8px_rgba(139,92,246,0.8)]" />
+                )}
+              </button>
+
+              {/* AI Mentor Assistant Toggle */}
+              <button
+                onClick={() => {
+                  if (isRightPanelOpen && rightPanelTab === 'ai') {
+                    setIsRightPanelOpen(false);
+                  } else {
+                    setIsRightPanelOpen(true);
+                    setRightPanelTab('ai');
+                    setActiveActivity('ai');
+                  }
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`relative p-2 rounded-xl transition-all cursor-pointer group w-9 h-9 flex items-center justify-center ${
+                  isRightPanelOpen && rightPanelTab === 'ai'
+                    ? 'text-violet-400 bg-violet-500/15'
+                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/40'
+                }`}
+                title="AI Socratic Professor"
+              >
+                <GraduationCap className="w-4 h-4" />
+                {isRightPanelOpen && rightPanelTab === 'ai' && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-violet-500 shadow-[0_0_8px_rgba(139,92,246,0.8)]" />
+                )}
+              </button>
+
+              {/* Output Terminal Toggle */}
+              <button
+                onClick={() => {
+                  if (terminalDock === 'bottom') {
+                    setIsTerminalOpen(!isTerminalOpen);
+                  } else {
+                    setIsOutputCollapsed(!isOutputCollapsed);
+                  }
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`relative p-2 rounded-xl transition-all cursor-pointer group w-9 h-9 flex items-center justify-center ${
+                  (terminalDock === 'bottom' ? isTerminalOpen : !isOutputCollapsed)
+                    ? 'text-cyan-400 bg-cyan-500/15'
+                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/40'
+                }`}
+                title="Interactive Output Terminal (Toggle)"
+              >
+                <Terminal className="w-4 h-4" />
+                {(terminalDock === 'bottom' ? isTerminalOpen : !isOutputCollapsed) && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.8)]" />
+                )}
+              </button>
+
+              {/* Terminal Dock Switcher */}
+              <button
+                onClick={() => {
+                  const nextDock = terminalDock === 'bottom' ? 'right' : 'bottom';
+                  setTerminalDock(nextDock);
+                  try { localStorage.setItem('bvcec-codespace-terminal-dock', nextDock); } catch(e){}
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className="p-2 rounded-xl text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/40 transition-all cursor-pointer w-9 h-9 flex items-center justify-center"
+                title={`Switch Terminal Dock: Currently ${terminalDock === 'bottom' ? 'Bottom Dock' : 'Right Slide'}`}
+              >
+                {terminalDock === 'bottom' ? <PanelRight className="w-4 h-4" /> : <PanelBottom className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {/* Bottom Cluster / Settings Icon */}
+            <div className="flex flex-col items-center gap-2 w-full">
+              <button
+                onClick={() => {
+                  setIsRightPanelOpen(true);
+                  setRightPanelTab('diagnostics');
+                }}
+                className="p-2 rounded-xl text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/40 transition-all cursor-pointer w-9 h-9 flex items-center justify-center"
+                title="Compiler Cluster & System Diagnostics"
+              >
+                <Sliders className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* SLOT 1: SIDEBAR EXPLORER (FILES) */}
           {isExplorerOpen && (
             <div 
               style={{ width: `${sidebarWidth}px` }}
@@ -3200,7 +3370,7 @@ function CodespaceContent() {
               <div className="h-9 flex items-center justify-between px-3 border-b border-zinc-800/80 bg-[#0f111a]">
                 <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
                   <Folder className="w-3 h-3 text-violet-400" />
-                  Files
+                  Files Explorer
                 </span>
                 <div className="flex items-center gap-1.5 text-zinc-400">
                   <button 
@@ -3250,7 +3420,7 @@ function CodespaceContent() {
             </div>
           )}
 
-          {/* DRAGGABLE RESIZER 1: BETWEEN FILES & CODING NOTEPAD */}
+          {/* DRAGGABLE RESIZER 1: BETWEEN FILES & MAIN CODING AREA */}
           {isExplorerOpen && (
             <div
               onMouseDown={startResizingSidebar}
@@ -3260,19 +3430,19 @@ function CodespaceContent() {
                 try { localStorage.setItem('bvcec-codespace-sidebar-width', '220'); } catch (e) {}
                 setTimeout(() => editorRef.current?.layout(), 50);
               }}
-              className={`hidden md:flex items-center justify-center w-2 hover:w-2.5 transition-all cursor-col-resize select-none relative z-10 group shrink-0 ${
+              className={`hidden md:flex items-center justify-center w-1.5 hover:w-2 transition-all cursor-col-resize select-none relative z-10 group shrink-0 ${
                 activeResizer === 'sidebar'
                   ? 'bg-violet-600 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
                   : 'bg-[#0f111a] hover:bg-violet-600/70 border-x border-zinc-800/90'
               }`}
               title="Drag to adjust Files space (Double-click to reset to 220px)"
             >
-              <div className="w-0.5 h-7 rounded-full bg-zinc-600 group-hover:bg-white group-hover:h-12 transition-all" />
+              <div className="w-0.5 h-6 rounded-full bg-zinc-600 group-hover:bg-white group-hover:h-10 transition-all" />
             </div>
           )}
 
-          {/* SLOT 2: MAIN CODING NOTEPAD COLUMN */}
-          <div className="flex-1 flex flex-col min-w-[280px] bg-[#090A0F]">
+          {/* SLOT 2: MAIN CODING COLUMN (OCCUPIES 65%–75% OF WORKSPACE WIDTH) */}
+          <div className="flex-1 flex flex-col min-w-0 bg-[#090A0F] relative overflow-hidden">
             
             {/* VS CODE STYLE TABS BAR */}
             <div className="h-9 border-b border-zinc-800/80 bg-[#0B0C12] flex items-center justify-between px-2 gap-2 shrink-0 z-10 overflow-x-auto no-scrollbar">
@@ -3337,16 +3507,29 @@ function CodespaceContent() {
                 <button
                   onClick={handleFormatCode}
                   className="p-1.5 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors"
-                  title="Format Document (Prettier alignment)"
+                  title="Format Document (Alignment & spacing)"
                 >
                   <Braces className="w-3.5 h-3.5" />
                 </button>
 
+                {/* Word Wrap Toggle */}
+                <button
+                  onClick={() => setIsWordWrap(!isWordWrap)}
+                  className={`p-1.5 rounded-lg transition-colors ${isWordWrap ? 'text-violet-400 bg-zinc-800' : 'hover:text-white hover:bg-zinc-800'}`}
+                  title="Toggle Word Wrap"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                </button>
+
                 {/* Reset / Clear Code */}
                 <button
-                  onClick={handleResetCode}
-                  className="p-1.5 hover:text-amber-400 hover:bg-zinc-800 rounded-lg transition-colors"
-                  title="Clear editor code (Empty file)"
+                  onClick={() => {
+                    if (confirm("Reset current editor code to empty?")) {
+                      handleEditorChange("");
+                    }
+                  }}
+                  className="p-1.5 hover:text-rose-400 hover:bg-zinc-800 rounded-lg transition-colors"
+                  title="Clear / Reset Editor"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
@@ -3355,63 +3538,29 @@ function CodespaceContent() {
                 <button
                   onClick={handleCopyCode}
                   className="p-1.5 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors"
-                  title="Copy Code to Clipboard"
+                  title="Copy Full Code"
                 >
                   {isCopiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
+
+                {/* Toggle Bottom Terminal button (when docked bottom) */}
+                {terminalDock === 'bottom' && (
+                  <button
+                    onClick={() => {
+                      setIsTerminalOpen(!isTerminalOpen);
+                      setTimeout(() => editorRef.current?.layout(), 50);
+                    }}
+                    className={`p-1.5 rounded-lg transition-colors ${isTerminalOpen ? 'text-cyan-400 bg-zinc-800' : 'hover:text-white hover:bg-zinc-800'}`}
+                    title={isTerminalOpen ? "Hide Terminal" : "Show Terminal"}
+                  >
+                    <Terminal className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* AI Code Pad Smart Action Ribbon */}
-            <div className="bg-[#0B0C12]/95 border-b border-zinc-800/80 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 select-none">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                <span className="text-[11px] font-bold text-zinc-400 flex items-center gap-1 shrink-0 mr-1">
-                  <Bot className="w-3.5 h-3.5 text-violet-400" />
-                  <span>AI Copilot:</span>
-                </span>
-
-                <button
-                  onClick={handleOpenAutoFix}
-                  disabled={isAiActionLoading || !activeFile}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-40 shrink-0 shadow-sm"
-                  title="Diagnose errors, view root cause, and apply fixed code"
-                >
-                  <Wrench className="w-3.5 h-3.5 text-amber-400" />
-                  <span>AUTO FIX</span>
-                </button>
-
-                <button
-                  onClick={handleOpenOptimize}
-                  disabled={isAiActionLoading || !activeFile}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-cyan-500/20 to-teal-500/20 hover:from-cyan-500/30 hover:to-teal-500/30 text-cyan-300 border border-cyan-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-40 shrink-0 shadow-sm"
-                  title="Refactor for optimal Time and Space complexity (Big-O)"
-                >
-                  <Zap className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>OPTIMIZE CODE</span>
-                </button>
-
-                <button
-                  onClick={() => handleAiCodePadAction("add_comments")}
-                  disabled={isAiActionLoading || !activeFile}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-40 shrink-0"
-                  title="Inject step-by-step educational comments into your code"
-                >
-                  <FileText className="w-3 h-3 text-emerald-400" />
-                  <span>Add Comments</span>
-                </button>
-              </div>
-
-              {/* Status / Notification Pill */}
-              {aiNotification && (
-                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/35 text-[11px] font-medium animate-in fade-in slide-in-from-top-1 duration-200 shrink-0 shadow-[0_0_10px_rgba(139,92,246,0.2)]">
-                  <Sparkles className="w-3 h-3 text-emerald-400 animate-pulse" />
-                  <span>{aiNotification}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Monaco Editor Container */}
-            <div className="flex-1 bg-[#090A0F] relative">
+            {/* MONACO EDITOR CONTAINER */}
+            <div className="flex-1 bg-[#090A0F] relative min-h-0">
               {activeFile ? (
                 <Editor
                   height="100%"
@@ -3473,7 +3622,10 @@ function CodespaceContent() {
               )}
               <span className="text-zinc-700">|</span>
               <button 
-                onClick={() => setIsAiDrawerOpen(true)}
+                onClick={() => {
+                  setIsRightPanelOpen(true);
+                  setRightPanelTab('ai');
+                }}
                 className="text-zinc-400 hover:text-violet-300 transition-colors cursor-pointer flex items-center gap-1"
                 title="Click to view AI analysis report"
               >
@@ -3503,151 +3655,90 @@ function CodespaceContent() {
                 <span>Engine: {lastEngineUsed}</span>
               </span>
             </div>
-          </div>
 
-          {/* DRAGGABLE RESIZER 2: BETWEEN CODING NOTEPAD & OUTPUT SLIDE */}
-          {!isOutputCollapsed && (
-            <div
-              onMouseDown={startResizingOutput}
-              onTouchStart={startResizingOutput}
-              onDoubleClick={() => {
-                setOutputWidth(420);
-                try { localStorage.setItem('bvcec-codespace-output-width', '420'); } catch (e) {}
-                setTimeout(() => editorRef.current?.layout(), 50);
-              }}
-              className={`hidden md:flex items-center justify-center w-2 hover:w-2.5 transition-all cursor-col-resize select-none relative z-10 group shrink-0 ${
-                activeResizer === 'output'
-                  ? 'bg-violet-600 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
-                  : 'bg-[#0f111a] hover:bg-violet-600/70 border-x border-zinc-800/90'
-              }`}
-              title="Drag to adjust Output space (Double-click to reset to 420px)"
-            >
-              <div className="w-0.5 h-7 rounded-full bg-zinc-600 group-hover:bg-white group-hover:h-12 transition-all" />
-            </div>
-          )}
-
-          {/* SLOT 3: RIGHT SIDE PRO OUTPUT SLIDE & DIAGNOSTICS CONSOLE */}
-          {!isOutputCollapsed ? (
-            <div 
-              style={{ width: `${outputWidth}px` }}
-              className="w-full md:w-auto bg-[#0c0d14] border-t md:border-t-0 md:border-l border-zinc-800/90 flex flex-col shrink-0 min-w-[240px] max-w-[850px]"
-            >
-            
-            {/* Terminal Tab Navigation */}
-            <div className="h-10 bg-[#0A0C13] border-b border-white/[0.08] px-2.5 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-1.5">
-                
-                {/* macOS Style Window Dots for Unix Terminal Aesthetic */}
-                <div className="flex items-center gap-1.5 pr-2 mr-1 border-r border-white/[0.08]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 shadow-[0_0_6px_rgba(244,63,94,0.4)]" />
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 shadow-[0_0_6px_rgba(245,158,11,0.4)]" />
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 shadow-[0_0_6px_rgba(16,185,129,0.4)]" />
-                </div>
-                
-                {/* Unified Console / Output Tab */}
-                <button
-                  onClick={() => setRightPanelTab("output")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    rightPanelTab === "output"
-                      ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
-                      : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
-                  }`}
-                >
-                  <Terminal className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>OUTPUT CONSOLE</span>
-                  {interactiveState.active ? (
-                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" title="Awaiting input" />
-                  ) : null}
-                </button>
-
-                {/* Dedicated Input (stdin) Tab */}
-                <button
-                  onClick={() => setRightPanelTab("stdin")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    rightPanelTab === "stdin"
-                      ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
-                      : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Input (stdin)</span>
-                  {stdin && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Custom stdin configured" />}
-                </button>
-
-                {/* Diagnostics Tab */}
-                <button
-                  onClick={() => setRightPanelTab("diagnostics")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    rightPanelTab === "diagnostics"
-                      ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
-                      : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
-                  }`}
-                >
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>Diagnostics</span>
-                </button>
-
-                {/* AI Professor Tab */}
-                <button
-                  onClick={() => setRightPanelTab("ai")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    rightPanelTab === "ai"
-                      ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
-                      : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
-                  }`}
-                >
-                  <GraduationCap className="w-3.5 h-3.5 text-violet-400" />
-                  <span>AI Mentor</span>
-                </button>
+            {/* DRAGGABLE HORIZONTAL SPLITTER (WHEN TERMINAL DOCK IS BOTTOM AND TERMINAL IS OPEN) */}
+            {terminalDock === 'bottom' && isTerminalOpen && (
+              <div
+                onMouseDown={startResizingTerminalHeight}
+                onTouchStart={startResizingTerminalHeight}
+                onDoubleClick={() => {
+                  setTerminalHeight(250);
+                  try { localStorage.setItem('bvcec-codespace-terminal-height', '250'); } catch (e) {}
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`h-1.5 hover:h-2 transition-all cursor-row-resize select-none relative z-10 group shrink-0 ${
+                  activeResizer === 'terminal-height'
+                    ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.9)]'
+                    : 'bg-[#0f111a] hover:bg-emerald-500/70 border-y border-zinc-800/90'
+                }`}
+                title="Drag to resize terminal height (Double-click to reset to 250px)"
+              >
+                <div className="w-10 h-0.5 mx-auto rounded-full bg-zinc-600 group-hover:bg-white transition-all" />
               </div>
+            )}
 
-              <div className="flex items-center gap-1 text-zinc-400">
-                {/* Toggle Output Width */}
-                <button
-                  onClick={() => {
-                    setOutputWidth(prev => prev > 500 ? 380 : 580);
-                    setTimeout(() => editorRef.current?.layout(), 50);
-                  }}
-                  className="p-1.5 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer hidden md:flex items-center"
-                  title={outputWidth > 500 ? "Compact Output Slide" : "Expand Output Slide"}
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                </button>
+            {/* UNIFIED OUTPUT CONSOLE (DOCKED AT BOTTOM OF EDITOR) */}
+            {terminalDock === 'bottom' && isTerminalOpen && (
+              <div 
+                style={{ height: `${terminalHeight}px` }} 
+                className="shrink-0 flex flex-col bg-[#07080C] border-t border-zinc-800/90 min-h-[120px] max-h-[550px] overflow-hidden"
+              >
+                {/* Terminal Titlebar */}
+                <div className="h-9 bg-[#0A0C13] border-b border-white/[0.08] px-2.5 flex items-center justify-between shrink-0 select-none">
+                  <div className="flex items-center gap-1.5">
+                    {/* macOS Unix Dots */}
+                    <div className="flex items-center gap-1.5 pr-2 mr-1 border-r border-white/[0.08]">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 shadow-[0_0_6px_rgba(244,63,94,0.4)]" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 shadow-[0_0_6px_rgba(245,158,11,0.4)]" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 shadow-[0_0_6px_rgba(16,185,129,0.4)]" />
+                    </div>
 
-                {/* Collapse Output Slide */}
-                <button
-                  onClick={() => {
-                    setIsOutputCollapsed(true);
-                    setTimeout(() => editorRef.current?.layout(), 50);
-                  }}
-                  className="p-1.5 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer hidden md:flex items-center"
-                  title="Collapse Output Slide"
-                >
-                  <Minimize2 className="w-3.5 h-3.5" />
-                </button>
-
-                {/* AI Tutor Drawer Trigger */}
-                <button
-                  onClick={() => setIsAiDrawerOpen(true)}
-                  className="p-1.5 hover:text-violet-300 rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer"
-                  title="Expand AI Tutor Drawer"
-                >
-                  <Maximize className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* TAB CONTENT 1: OUTPUT CONSOLE */}
-            {rightPanelTab === "output" && (
-              <div className="flex-1 flex flex-col min-h-0 bg-[#090A0F]">
-                {/* Console Metadata Toolbar */}
-                <div className="h-9 flex items-center justify-between px-3 bg-[#0B0C12] border-b border-zinc-800/80 shrink-0 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold text-zinc-300 uppercase tracking-widest flex items-center gap-1.5">
+                    {/* Unified Console / Output Tab */}
+                    <button
+                      onClick={() => setRightPanelTab("output")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "output"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
                       <Terminal className="w-3.5 h-3.5 text-cyan-400" />
-                      OUTPUT CONSOLE
-                    </span>
+                      <span>OUTPUT CONSOLE</span>
+                      {interactiveState.active ? (
+                        <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" title="Awaiting input" />
+                      ) : null}
+                    </button>
 
+                    {/* Dedicated Input (stdin) Tab */}
+                    <button
+                      onClick={() => setRightPanelTab("stdin")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "stdin"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Input (stdin)</span>
+                      {stdin && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Custom stdin configured" />}
+                    </button>
+
+                    {/* Diagnostics Tab */}
+                    <button
+                      onClick={() => setRightPanelTab("diagnostics")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "diagnostics"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35 shadow-sm"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Diagnostics</span>
+                    </button>
+                  </div>
+
+                  {/* Terminal Toolbar Actions */}
+                  <div className="flex items-center gap-1.5 text-xs text-zinc-400">
                     {/* Exit Code Badge */}
                     {exitCode !== null && (
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono border ${
@@ -3659,42 +3750,13 @@ function CodespaceContent() {
                         {exitCode === 0 ? 'Exit 0: Success' : `Exit ${exitCode}: Error`}
                       </span>
                     )}
-                  </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {/* Execution Latency Badge */}
+                    {/* Latency */}
                     {executionTime && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-violet-500/10 text-violet-300 border border-violet-500/30">
+                      <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-violet-500/10 text-violet-300 border border-violet-500/30">
                         <Clock className="w-2.5 h-2.5 text-violet-400" />
                         {executionTime}
                       </span>
-                    )}
-
-                    {/* Ask AI Doctor Button on Error */}
-                    {output && (output.includes("❌") || output.includes("Error") || output.includes("STDERR") || output.includes("Exception")) && (
-                      <button
-                        onClick={() => {
-                          setRightPanelTab("ai");
-                          handleAskAiSidebar("Please analyze this compiler error and guide me on how to fix it without spoiling the solution.");
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 transition-colors cursor-pointer"
-                        title="Ask AI Professor to diagnose error"
-                      >
-                        <Sparkles className="w-2.5 h-2.5 text-violet-400" />
-                        <span>Diagnose</span>
-                      </button>
-                    )}
-
-                    {/* Open Observation Form shortcut when execution succeeds */}
-                    {isExecutionSuccessful && activeTask && (
-                      <button
-                        onClick={handleOpenObservationModal}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition-colors cursor-pointer"
-                        title="Open Digital Observation Form"
-                      >
-                        <FileCheck className="w-3 h-3 text-emerald-400" />
-                        <span>Observation Form</span>
-                      </button>
                     )}
 
                     {/* Copy Output Button */}
@@ -3723,520 +3785,625 @@ function CodespaceContent() {
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
-                  </div>
-                </div>
 
-                {/* Console Output Screen */}
-                <div 
-                  onClick={() => {
-                    if (interactiveState.active) {
-                      inlineInputRef.current?.focus();
-                    }
-                  }}
-                  className="flex-1 p-3.5 font-mono text-xs overflow-y-auto bg-[#090A0F]" 
-                  style={{ scrollbarWidth: "thin" }}
-                >
-                  {isRunning ? (
-                    <div className="flex flex-col items-center justify-center h-full gap-3 text-zinc-400">
-                      <div className="relative">
-                        <div className="w-9 h-9 rounded-full border-2 border-violet-500/20 border-t-violet-500 animate-spin" />
-                        <Play className="w-4 h-4 text-violet-400 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 fill-violet-400" />
-                      </div>
-                      <p className="text-xs font-semibold text-zinc-200 animate-pulse">Compiling & executing code...</p>
-                      <span className="text-[10px] font-mono text-zinc-500">Connected to {lastEngineUsed}</span>
-                    </div>
-                  ) : interactiveState.active ? (
-                    <div className="space-y-1 text-xs font-mono leading-relaxed select-text">
-                      {/* Completed Prompt Steps with user entered values */}
-                      {interactiveState.prompts.slice(0, interactiveState.currentPromptIndex).map((p, idx) => (
-                        <div key={idx} className="flex items-center flex-wrap">
-                          <span className="text-zinc-300 font-mono">{p}</span>
-                          <span className="text-cyan-300 font-bold font-mono ml-1">{interactiveState.answers[idx]}</span>
-                        </div>
-                      ))}
-
-                      {/* Active Input Prompt Step directly inside Output Console */}
-                      <div className="flex items-center flex-wrap mt-0.5">
-                        <span className="text-zinc-300 font-mono shrink-0">
-                          {interactiveState.prompts[interactiveState.currentPromptIndex]}
-                        </span>
-                        <form onSubmit={handleInteractiveInputSubmit} className="inline-flex items-center ml-1">
-                          <input
-                            ref={inlineInputRef}
-                            type="text"
-                            autoFocus
-                            value={currentPromptInput}
-                            onChange={(e) => setCurrentPromptInput(e.target.value)}
-                            className="bg-zinc-900/90 text-cyan-300 font-bold font-mono text-xs outline-none border-b-2 border-cyan-400 focus:border-cyan-300 min-w-[120px] px-2 py-0.5 rounded-t"
-                            placeholder="Type value & Enter ↵"
-                          />
-                          <button
-                            type="submit"
-                            className="ml-2 px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-500 hover:bg-cyan-400 text-black shadow-sm transition-all cursor-pointer font-mono active:scale-95"
-                          >
-                            Enter ↵
-                          </button>
-                        </form>
-                      </div>
-
-                      <div className="pt-3 text-[11px] text-zinc-500 font-mono italic">
-                        (Interactive Console: Enter value directly beside prompt above and press Enter)
-                      </div>
-                    </div>
-                  ) : output ? (
-                    <div>
-                      {/* Interactive Execution Verification Callout for Digital Observation */}
-                      {isExecutionSuccessful && activeTask && (
-                        <div className="mb-3.5 p-3 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-[#0B1510] to-emerald-950/40 border border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in slide-in-from-top-1 duration-300">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
-                              <Sparkles className="w-4 h-4 text-emerald-400" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
-                                <span>Execution Verified (Exit Code 0)</span>
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10B981]" />
-                              </div>
-                              <div className="text-[11px] text-zinc-400 truncate">
-                                Code & output synced. Ready to submit lab observation.
-                              </div>
-                            </div>
-                          </div>
-                          <button
-                            onClick={handleOpenObservationModal}
-                            className="px-3.5 py-1.5 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl shadow-[0_0_15px_rgba(16,185,129,0.45)] transition-all cursor-pointer shrink-0 flex items-center justify-center gap-1.5 active:scale-95"
-                          >
-                            <FileCheck className="w-3.5 h-3.5 text-black" />
-                            <span>Open Observation Form ➔</span>
-                          </button>
-                        </div>
-                      )}
-
-                      <pre
-                        className="font-mono text-xs whitespace-pre-wrap break-words leading-relaxed select-text"
-                        style={{
-                          color: (exitCode !== null && exitCode !== 0) || output.startsWith("❌") || output.includes("❌ Compilation Error") || output.includes("❌ Runtime Error")
-                            ? "#f87171"
-                            : isExecutionSuccessful
-                            ? "#4ade80"
-                            : "#e4e4e7"
-                        }}
-                      >
-                        {output}
-                      </pre>
-                    </div>
-                  ) : (
-                    <div 
-                      onClick={() => handleRunCode()}
-                      className="flex flex-col items-center justify-center h-full gap-2 opacity-60 hover:opacity-100 transition-all cursor-pointer group select-none"
-                      title="Click to Run Code"
-                    >
-                      <div className="w-12 h-12 rounded-2xl bg-zinc-950 flex items-center justify-center border border-zinc-800 group-hover:border-violet-500/50 shadow-inner group-hover:shadow-[0_0_20px_rgba(139,92,246,0.25)] transition-all">
-                        <Play className="w-6 h-6 text-violet-500 fill-violet-500 group-hover:scale-110 transition-transform" />
-                      </div>
-                      <p className="text-zinc-300 group-hover:text-white font-bold text-xs transition-colors">OUTPUT CONSOLE IDLE</p>
-                      <p className="text-[10px] text-zinc-500">
-                        Click &quot;Run&quot; or press <kbd className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 font-mono">Ctrl+Enter</kbd>
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* UNIFIED INTERACTIVE CONSOLE INPUT BAR */}
-                <div className="border-t border-zinc-800/80 bg-[#0B0C13] p-3 space-y-2 shrink-0 select-none">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-zinc-300 flex items-center gap-1.5 font-mono uppercase tracking-wider">
-                        <Terminal className="w-3.5 h-3.5 text-cyan-400" />
-                        OUTPUT CONSOLE INPUT
-                      </span>
-                      {interactiveState.active && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse font-mono">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
-                          <span>Input Step {interactiveState.currentPromptIndex + 1} of {interactiveState.prompts.length}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {(stdin || interactiveState.active) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStdin("");
-                          setCurrentPromptInput("");
-                          setInteractiveState({ active: false, prompts: [], currentPromptIndex: 0, answers: [], historyLines: [] });
-                        }}
-                        className="text-[10px] text-zinc-500 hover:text-rose-400 font-mono transition-colors cursor-pointer"
-                      >
-                        Reset Console
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Preset Chips (available when not waiting on prompt) */}
-                  {!interactiveState.active && (
-                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-                      <span className="text-[10px] text-zinc-500 font-mono shrink-0">Presets:</span>
-                      {STDIN_PRESETS.map((p, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setStdin(p.value);
-                            setCurrentPromptInput(p.value.split('\n')[0] || p.value);
-                            setAiNotification(`Injected stdin: ${p.label}`);
-                            setTimeout(() => setAiNotification(""), 2000);
-                          }}
-                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 whitespace-nowrap cursor-pointer transition-colors"
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Terminal Stdin Prompt Line with Enter trigger */}
-                  <form onSubmit={handleInteractiveInputSubmit} className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <span className="absolute left-2.5 top-2.5 font-mono text-xs text-cyan-400 font-bold select-none">&gt;</span>
-                      <input
-                        ref={terminalInputRef}
-                        type="text"
-                        value={currentPromptInput}
-                        onChange={(e) => setCurrentPromptInput(e.target.value)}
-                        placeholder={
-                          interactiveState.active
-                            ? `Enter value for: "${interactiveState.prompts[interactiveState.currentPromptIndex]?.trim()}" and press Enter...`
-                            : "Type input value (for scanf, cin, Scanner, input()) and press Enter..."
-                        }
-                        className={`w-full pl-7 pr-3 py-2 bg-black/85 rounded-lg text-xs font-mono transition-all text-cyan-200 placeholder-zinc-500 focus:outline-none ${
-                          interactiveState.active
-                            ? 'border border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.3)] ring-1 ring-cyan-400'
-                            : 'border border-zinc-700/80 focus:border-cyan-500'
-                        }`}
-                      />
-                    </div>
-
+                    {/* Maximize Terminal Height Toggle */}
                     <button
-                      type="submit"
-                      disabled={isRunning || !activeFile}
-                      className={`px-3.5 py-2 text-xs font-bold font-mono rounded-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-md ${
-                        interactiveState.active
-                          ? 'bg-cyan-500 hover:bg-cyan-400 text-black shadow-cyan-500/25 active:scale-95'
-                          : 'bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white shadow-cyan-600/20'
-                      }`}
-                      title="Send input to running program"
+                      onClick={() => {
+                        setTerminalHeight(prev => prev > 350 ? 250 : 450);
+                        setTimeout(() => editorRef.current?.layout(), 50);
+                      }}
+                      className="p-1 hover:text-white text-zinc-400 hover:bg-zinc-800 rounded transition-colors"
+                      title={terminalHeight > 350 ? "Restore Terminal Height" : "Maximize Terminal Height"}
+                    >
+                      {terminalHeight > 350 ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                    </button>
+
+                    {/* Close Terminal Button */}
+                    <button
+                      onClick={() => {
+                        setIsTerminalOpen(false);
+                        setTimeout(() => editorRef.current?.layout(), 50);
+                      }}
+                      className="p-1 hover:text-white text-zinc-400 hover:bg-zinc-800 rounded transition-colors"
+                      title="Hide Terminal (Toggle in status bar or activity bar)"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Console Tab Content */}
+                {rightPanelTab === "output" ? (
+                  <div className="flex-1 flex flex-col min-h-0 bg-[#07080C]">
+                    <div 
+                      onClick={() => {
+                        if (interactiveState.active) {
+                          inlineInputRef.current?.focus();
+                        }
+                      }}
+                      className="flex-1 p-3.5 font-mono text-xs overflow-y-auto bg-[#07080C]" 
+                      style={{ scrollbarWidth: "thin" }}
                     >
                       {isRunning ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {interactiveState.active
-                          ? (interactiveState.currentPromptIndex + 1 < interactiveState.prompts.length ? 'Next Input ❯' : 'Run Program ❯')
-                          : 'Send & Run'}
-                      </span>
-                    </button>
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {/* TAB CONTENT 2: STANDARD INPUT (STDIN) */}
-            {rightPanelTab === "stdin" && (
-              <div className="flex-1 flex flex-col min-h-0 bg-[#090A0F]">
-                <div className="p-3 border-b border-zinc-800 bg-[#0B0C12] space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[10px] font-bold text-zinc-300 uppercase tracking-widest flex items-center gap-1.5 font-mono">
-                      <FileText className="w-3.5 h-3.5 text-amber-400" />
-                      Standard Input (stdin)
-                    </span>
-                    <span className="text-[10px] font-mono text-zinc-400">
-                      {stdin ? `${stdin.split('\n').length} line(s) • ${stdin.length} chars` : 'Empty (No custom stdin)'}
-                    </span>
-                  </div>
-
-                  {/* Preset Input Chips */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
-                    <span className="text-[10px] text-zinc-500 shrink-0 font-mono">Presets:</span>
-                    {STDIN_PRESETS.map((p, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setStdin(p.value);
-                          setAiNotification(`Injected preset: ${p.label}`);
-                          setTimeout(() => setAiNotification(""), 2000);
-                        }}
-                        className="shrink-0 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white text-[10px] font-mono transition-colors cursor-pointer"
-                        title={p.value}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                    {stdin && (
-                      <button
-                        type="button"
-                        onClick={() => setStdin("")}
-                        className="shrink-0 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-[10px] font-semibold transition-colors cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <textarea 
-                  value={stdin}
-                  onChange={(e) => setStdin(e.target.value)}
-                  placeholder="Enter inputs here that will be passed to your program via standard input (e.g. for scanf(), cin, input(), Scanner)..." 
-                  className="flex-1 p-3.5 font-mono text-xs bg-[#090A0F] text-amber-200 resize-none focus:outline-none placeholder-zinc-600 leading-relaxed"
-                  spellCheck="false"
-                />
-
-                <div className="p-3 border-t border-zinc-800/80 bg-[#0B0C12] flex items-center justify-between">
-                  <span className="text-[11px] text-zinc-500 font-mono">
-                    Inputs written here are automatically piped into your program upon Run.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRightPanelTab("output");
-                      handleRunCode(stdin);
-                    }}
-                    className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-bold font-mono text-xs shadow-md cursor-pointer transition-all active:scale-95 flex items-center gap-1.5"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-black" />
-                    <span>Run with this Input</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* TAB CONTENT 3: EXECUTION DIAGNOSTICS & SERVER HEALTH */}
-            {rightPanelTab === "diagnostics" && (
-              <div className="flex-1 p-4 overflow-y-auto space-y-4 bg-[#090A0F] text-xs font-mono">
-                <div className="p-3.5 rounded-2xl bg-zinc-950 border border-zinc-800/80 space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-violet-400 block">
-                    Execution Telemetry
-                  </span>
-                  <div className="grid grid-cols-2 gap-2 text-zinc-300">
-                    <div>
-                      <span className="text-zinc-500 block text-[10px]">Execution Latency</span>
-                      <span className="font-bold text-white">{executionTime || 'Pending Run'}</span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block text-[10px]">Memory Allocated</span>
-                      <span className="font-bold text-white">{engineMemory || '14.2 MB'}</span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block text-[10px]">Exit Code</span>
-                      <span className={`font-bold ${exitCode === 0 ? 'text-emerald-400' : exitCode !== null ? 'text-rose-400' : 'text-zinc-400'}`}>
-                        {exitCode !== null ? exitCode : 'Pending'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block text-[10px]">Engine In Use</span>
-                      <span className="font-bold text-violet-300">{lastEngineUsed}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Server Matrix Health */}
-                <div className="space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">
-                    Supported Compiler Servers Status
-                  </span>
-                  <div className="space-y-1.5">
-                    {compilerServers.map((srv) => {
-                      const isSelected = compilerEngine === srv.id;
-                      return (
-                        <div 
-                          key={srv.id}
-                          className={`p-2.5 rounded-xl border flex items-center justify-between transition-all ${
-                            isSelected 
-                              ? 'bg-violet-600/15 border-violet-500/40 text-white' 
-                              : 'bg-zinc-950/70 border-zinc-800 text-zinc-400'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                            <span className="font-bold text-xs text-zinc-200">{srv.name}</span>
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-                              {srv.badge}
-                            </span>
+                        <div className="flex flex-col items-center justify-center h-full gap-3 text-zinc-400">
+                          <div className="relative">
+                            <div className="w-9 h-9 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin" />
+                            <Play className="w-4 h-4 text-emerald-400 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 fill-emerald-400" />
                           </div>
-                          <span className="text-[10px] font-mono text-emerald-400">
-                            {srv.ping}
-                          </span>
+                          <p className="text-xs font-semibold text-zinc-200 animate-pulse">Compiling & executing code...</p>
+                          <span className="text-[10px] font-mono text-zinc-500">Connected to {lastEngineUsed}</span>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB CONTENT 4: EMBEDDED AI SOCRATIC PROFESSOR */}
-            {rightPanelTab === "ai" && (
-              <div className="flex-1 flex flex-col min-h-0 bg-[#090A0F]">
-                {/* AI Header & Metrics */}
-                <div className="p-3 bg-[#0B0C12] border-b border-zinc-800/80 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-zinc-200 font-extrabold flex items-center gap-1.5">
-                      <GraduationCap className="w-4 h-4 text-violet-400" />
-                      AI Socratic Mentor
-                    </span>
-                    <span className={`font-mono text-xs font-bold ${
-                      codeAnalysis.passPercentage >= 80 ? 'text-emerald-400' : 'text-amber-400'
-                    }`}>
-                      Quality: {codeAnalysis.passPercentage}%
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-3 text-[10px] font-mono text-zinc-400">
-                    <span>Complexity: <strong className="text-zinc-200">{codeAnalysis.metrics.estimatedTimeComplexity}</strong></span>
-                    <span>•</span>
-                    <span>Space: <strong className="text-zinc-200">{codeAnalysis.metrics.estimatedSpaceComplexity}</strong></span>
-                  </div>
-                </div>
-
-                {/* Quick AI Action Chips */}
-                <div className="px-2.5 py-2 border-b border-zinc-800 bg-[#0c0d14] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  <button
-                    onClick={() => handleAskAiSidebar("Give me a Socratic hint on how to improve this code")}
-                    disabled={isAiSidebarLoading}
-                    className="shrink-0 flex items-center gap-1 px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-violet-300 border border-violet-500/20 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer"
-                  >
-                    <Lightbulb className="w-3 h-3 text-amber-400" />
-                    <span>Socratic Hint</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleAskAiSidebar("Analyze my code line-by-line and identify any subtle bugs")}
-                    disabled={isAiSidebarLoading}
-                    className="shrink-0 flex items-center gap-1 px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3 text-emerald-400" />
-                    <span>Audit Bugs</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleAskAiSidebar("Explain the Big-O Time and Space Complexity")}
-                    disabled={isAiSidebarLoading}
-                    className="shrink-0 flex items-center gap-1 px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer"
-                  >
-                    <Zap className="w-3 h-3 text-cyan-400" />
-                    <span>Big-O</span>
-                  </button>
-                </div>
-
-                {/* Chat Message Stream */}
-                <div className="flex-1 p-3.5 overflow-y-auto space-y-3 font-sans text-xs">
-                  {aiSidebarMessages.map((msg, idx) => {
-                    const isUser = msg.sender === "user";
-                    const codeToInject = msg.generatedCode || extractCodeSnippet(msg.text);
-
-                    return (
-                      <div key={idx} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
-                        <div className={`max-w-[92%] p-3.5 rounded-2xl whitespace-pre-wrap leading-relaxed ${
-                          isUser 
-                            ? "bg-violet-600 text-white rounded-tr-none shadow-sm font-medium" 
-                            : "bg-zinc-950 border border-zinc-800/90 text-zinc-200 rounded-tl-none shadow-sm"
-                        }`}>
-                          {!isUser && (
-                            <div className="text-[10px] font-bold text-violet-400 mb-1 flex items-center justify-between">
-                              <span className="flex items-center gap-1">
-                                <GraduationCap className="w-3 h-3" /> Professor
-                              </span>
-                              {codeToInject && (
-                                <span className="text-[9px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-                                  Code Ready
-                                </span>
-                              )}
+                      ) : interactiveState.active ? (
+                        <div className="space-y-1 text-xs font-mono leading-relaxed select-text">
+                          {/* Completed Prompt Steps with user entered values */}
+                          {interactiveState.prompts.slice(0, interactiveState.currentPromptIndex).map((p, idx) => (
+                            <div key={idx} className="flex items-center flex-wrap">
+                              <span className="text-zinc-300 font-mono">{p}</span>
+                              <span className="text-cyan-300 font-bold font-mono ml-1">{interactiveState.answers[idx]}</span>
                             </div>
-                          )}
-                          <div>{msg.text}</div>
+                          ))}
 
-                          {/* 1-Click Code Injection to Editor */}
-                          {!isUser && codeToInject && (
-                            <div className="mt-2.5 pt-2 border-t border-zinc-800/80 flex items-center justify-between gap-2">
-                              <span className="text-[10px] text-zinc-500 font-mono">
-                                Write to Code Pad:
-                              </span>
+                          {/* Active Input Prompt Step directly inside Output Console */}
+                          <div className="flex items-center flex-wrap mt-0.5">
+                            <span className="text-zinc-300 font-mono shrink-0">
+                              {interactiveState.prompts[interactiveState.currentPromptIndex]}
+                            </span>
+                            <form onSubmit={handleInteractiveInputSubmit} className="inline-flex items-center ml-1">
+                              <input
+                                ref={inlineInputRef}
+                                type="text"
+                                autoFocus
+                                value={currentPromptInput}
+                                onChange={(e) => setCurrentPromptInput(e.target.value)}
+                                className="bg-zinc-900/90 text-cyan-300 font-bold font-mono text-xs outline-none border-b-2 border-cyan-400 focus:border-cyan-300 min-w-[140px] px-2 py-0.5 rounded-t"
+                                placeholder="Type value & Enter ↵"
+                              />
                               <button
-                                onClick={() => applyCodeToEditor(codeToInject, "✨ Applied Professor's code to Code Pad!")}
-                                className="flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[10px] font-bold transition-all shadow-sm cursor-pointer"
-                                title="Write this code directly into your editor"
+                                type="submit"
+                                className="ml-2 px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-500 hover:bg-cyan-400 text-black shadow-sm transition-all cursor-pointer font-mono active:scale-95"
                               >
-                                <Sparkles className="w-3 h-3" />
-                                <span>Apply to Editor</span>
+                                Enter ↵
+                              </button>
+                            </form>
+                          </div>
+
+                          <div className="pt-3 text-[11px] text-zinc-500 font-mono italic">
+                            (Interactive Console: Enter value directly beside prompt above and press Enter)
+                          </div>
+                        </div>
+                      ) : output ? (
+                        <div>
+                          {/* Interactive Execution Verification Callout for Digital Observation */}
+                          {isExecutionSuccessful && activeTask && (
+                            <div className="mb-3.5 p-3 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-[#0B1510] to-emerald-950/40 border border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in slide-in-from-top-1 duration-300">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                                  <Sparkles className="w-4 h-4 text-emerald-400" />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                                    <span>Execution Verified (Exit Code 0)</span>
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10B981]" />
+                                  </div>
+                                  <div className="text-[11px] text-zinc-400 truncate">
+                                    Experiment output recorded for faculty observation review
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                onClick={handleOpenObservationModal}
+                                className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black text-xs font-black shadow-[0_0_15px_rgba(16,185,129,0.4)] transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 active:scale-95"
+                              >
+                                <FileCheck className="w-3.5 h-3.5" />
+                                <span>Complete Observation</span>
                               </button>
                             </div>
                           )}
+
+                          <pre className="whitespace-pre-wrap font-mono leading-relaxed select-text text-zinc-100">
+                            {output}
+                          </pre>
                         </div>
-                      </div>
-                    );
-                  })}
-
-                  {isAiSidebarLoading && (
-                    <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-2xl rounded-tl-none text-xs text-zinc-400 flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full bg-violet-400 animate-ping" />
-                      <span>Professor is thinking and reviewing your code...</span>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center h-full gap-2 text-zinc-500">
+                          <Terminal className="w-8 h-8 opacity-20" />
+                          <p className="text-xs">Click &quot;Run&quot; or press Ctrl+Enter to execute program</p>
+                          <span className="text-[10px] text-zinc-600">Supports sequential interactive inputs in C, C++, Java, and Python</span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                {/* Sidebar Input Bar */}
-                <form 
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAskAiSidebar();
-                  }}
-                  className="p-2.5 border-t border-zinc-800/80 bg-[#0B0C12] flex items-center gap-2 shrink-0"
-                >
-                  <input
-                    type="text"
-                    value={aiSidebarInput}
-                    onChange={(e) => setAiSidebarInput(e.target.value)}
-                    placeholder="Ask professor a question about your code..."
-                    disabled={isAiSidebarLoading}
-                    className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-violet-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!aiSidebarInput.trim() || isAiSidebarLoading}
-                    className="p-2.5 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white rounded-xl transition-colors cursor-pointer shadow-sm"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                  </button>
-                </form>
+                    {/* UNIFIED INTERACTIVE CONSOLE INPUT BAR */}
+                    <div className="border-t border-white/[0.08] bg-[#0A0C13] p-2 space-y-1.5 shrink-0">
+                      {/* Preset Chips */}
+                      {!interactiveState.active && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[10px]">
+                          <span className="text-zinc-500 font-semibold uppercase tracking-wider shrink-0 flex items-center gap-1 pl-1">
+                            <Zap className="w-2.5 h-2.5 text-amber-400" />
+                            Input Presets:
+                          </span>
+                          {STDIN_PRESETS.map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                setStdin(preset.value);
+                                setRightPanelTab("output");
+                                handleRunCode(preset.value);
+                              }}
+                              className="px-2 py-0.5 rounded-md bg-zinc-900 hover:bg-violet-600/20 text-zinc-400 hover:text-violet-300 border border-zinc-800 hover:border-violet-500/30 transition-all font-mono whitespace-nowrap cursor-pointer shadow-sm"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Command Prompt Line */}
+                      <form onSubmit={handleInteractiveInputSubmit} className="flex items-center gap-2">
+                        <div className="flex items-center gap-1 text-cyan-400 font-mono text-xs font-bold pl-1 shrink-0">
+                          <span>›</span>
+                          <span className="hidden sm:inline text-zinc-400 text-[11px] font-sans">
+                            {interactiveState.active
+                              ? `Input [${interactiveState.currentPromptIndex + 1}/${interactiveState.prompts.length}]:`
+                              : 'Console Stdin:'}
+                          </span>
+                        </div>
+                        <input
+                          ref={terminalInputRef}
+                          type="text"
+                          value={currentPromptInput}
+                          onChange={(e) => setCurrentPromptInput(e.target.value)}
+                          placeholder={
+                            interactiveState.active
+                              ? `Type value for "${interactiveState.prompts[interactiveState.currentPromptIndex]}" & press Enter...`
+                              : 'Type stdin value & press Enter ↵ (or click Run)'
+                          }
+                          className="flex-1 px-3 py-1 bg-zinc-950 border border-zinc-800 focus:border-cyan-400 rounded-lg text-xs font-mono text-white placeholder-zinc-600 focus:outline-none transition-colors"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!currentPromptInput.trim()}
+                          className="px-3 py-1 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-black text-xs font-bold rounded-lg transition-all cursor-pointer font-mono shrink-0 active:scale-95 shadow-sm"
+                        >
+                          Submit ↵
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                ) : rightPanelTab === "stdin" ? (
+                  <div className="flex-1 p-3.5 bg-[#07080C] flex flex-col min-h-0 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-zinc-400">
+                      <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-amber-400" />
+                        Standard Input (stdin)
+                      </span>
+                      {stdin && (
+                        <button
+                          onClick={() => setStdin("")}
+                          className="text-[11px] text-zinc-500 hover:text-rose-400 transition-colors"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      value={stdin}
+                      onChange={(e) => setStdin(e.target.value)}
+                      placeholder="Paste multi-line inputs here..."
+                      rows={5}
+                      className="flex-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-xs font-mono text-white focus:outline-none focus:border-violet-500 resize-none"
+                    />
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-zinc-500">Passed to program via standard input during compilation.</span>
+                      <button
+                        onClick={() => {
+                          setRightPanelTab("output");
+                          handleRunCode(stdin);
+                        }}
+                        className="px-4 py-1.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-black text-xs font-bold rounded-xl shadow-md cursor-pointer"
+                      >
+                        Run with this Input ↵
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 p-3.5 bg-[#07080C] overflow-y-auto space-y-3">
+                    <div className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Compiler Server Matrix</div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {compilerServers.map(srv => (
+                        <div key={srv.id} className="p-2.5 rounded-xl bg-zinc-900/60 border border-zinc-800 text-xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-zinc-200">{srv.name}</span>
+                            <span className="text-[10px] font-mono text-emerald-400">{srv.ping}</span>
+                          </div>
+                          <p className="text-[11px] text-zinc-500">{srv.desc}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
-        ) : (
-          <div 
-            onClick={() => {
-              setIsOutputCollapsed(false);
-              setTimeout(() => editorRef.current?.layout(), 50);
-            }}
-            className="hidden md:flex flex-col items-center justify-between py-4 px-1.5 bg-[#0B0C12] border-l border-zinc-800/90 hover:bg-zinc-800/50 cursor-pointer transition-all w-11 shrink-0 select-none group"
-            title="Click to expand Output Panel"
-          >
-            <div className="flex flex-col items-center gap-2">
-              <div className="p-1.5 rounded-xl bg-violet-600/20 text-violet-300 border border-violet-500/30 group-hover:bg-violet-600/35 transition-all shadow-[0_0_10px_rgba(139,92,246,0.2)]">
-                <Terminal className="w-4 h-4" />
+
+          {/* RIGHT SIDE PANEL: WHEN TERMINAL DOCK IS BOTTOM & RIGHT PANEL IS OPEN */}
+          {terminalDock === 'bottom' && isRightPanelOpen && (
+            <>
+              {/* DRAGGABLE RESIZER 2: BETWEEN CODING AREA & RIGHT PANEL */}
+              <div
+                onMouseDown={startResizingOutput}
+                onTouchStart={startResizingOutput}
+                onDoubleClick={() => {
+                  setOutputWidth(360);
+                  try { localStorage.setItem('bvcec-codespace-output-width', '360'); } catch (e) {}
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`hidden md:flex items-center justify-center w-1.5 hover:w-2 transition-all cursor-col-resize select-none relative z-10 group shrink-0 ${
+                  activeResizer === 'output'
+                    ? 'bg-violet-600 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
+                    : 'bg-[#0f111a] hover:bg-violet-600/70 border-x border-zinc-800/90'
+                }`}
+                title="Drag to resize panel (Double-click to reset to 360px)"
+              >
+                <div className="w-0.5 h-6 rounded-full bg-zinc-600 group-hover:bg-white group-hover:h-10 transition-all" />
               </div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 [writing-mode:vertical-rl] rotate-180 group-hover:text-white transition-colors mt-2">
-                Console Output
-              </span>
+
+              {/* RIGHT CONTEXTUAL INFORMATION PANEL */}
+              <div 
+                style={{ width: `${outputWidth}px` }}
+                className="bg-[#0c0d14] border-l border-zinc-800/90 flex flex-col shrink-0 min-w-[260px] max-w-[580px] overflow-hidden"
+              >
+                {/* Panel Header */}
+                <div className="h-9 bg-[#0A0C13] border-b border-white/[0.08] px-2.5 flex items-center justify-between shrink-0 select-none">
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setRightPanelTab("problem")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "problem"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-violet-400" />
+                      <span>Problem Details</span>
+                    </button>
+                    <button
+                      onClick={() => setRightPanelTab("ai")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "ai"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <GraduationCap className="w-3.5 h-3.5 text-violet-400" />
+                      <span>AI Professor</span>
+                    </button>
+                    <button
+                      onClick={() => setRightPanelTab("diagnostics")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "diagnostics"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Diagnostics</span>
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setIsRightPanelOpen(false);
+                      setTimeout(() => editorRef.current?.layout(), 50);
+                    }}
+                    className="p-1 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded transition-colors"
+                    title="Close Panel"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Panel Body */}
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#0c0d14] text-xs">
+                  {rightPanelTab === "problem" ? (
+                    activeTask ? (
+                      <div className="space-y-3">
+                        <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-1.5">
+                          <div className="text-[10px] font-bold text-violet-400 uppercase tracking-widest">
+                            Exp {activeTask.experimentNumber} • {activeTask.subject?.name || 'Lab'}
+                          </div>
+                          <h3 className="font-bold text-white text-sm">{activeTask.title}</h3>
+                          <p className="text-[11px] text-zinc-400">
+                            Assigned by: <strong className="text-zinc-200">{activeTask.faculty?.fullName || 'Faculty'}</strong> • Section: <strong className="text-zinc-200">{activeTask.section?.name || 'CSE-A'}</strong>
+                          </p>
+                        </div>
+
+                        {activeTask.aim && (
+                          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-1">
+                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1">
+                              <Target className="w-3 h-3 text-emerald-400" />
+                              Aim
+                            </span>
+                            <p className="text-zinc-200 text-xs leading-relaxed">{activeTask.aim}</p>
+                          </div>
+                        )}
+
+                        <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-1">
+                          <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1">
+                            <BookOpen className="w-3 h-3 text-violet-400" />
+                            Problem Description
+                          </span>
+                          <p className="text-zinc-200 text-xs leading-relaxed whitespace-pre-wrap">
+                            {activeTask.instructions || activeTask.description || 'Implement the algorithm, test boundary conditions, and verify your output.'}
+                          </p>
+                        </div>
+
+                        {activeTask.algorithm && (
+                          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-1">
+                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1">
+                              <Sliders className="w-3 h-3 text-cyan-400" />
+                              Algorithm
+                            </span>
+                            <pre className="text-zinc-300 font-mono text-[11px] whitespace-pre-wrap leading-relaxed">
+                              {activeTask.algorithm}
+                            </pre>
+                          </div>
+                        )}
+
+                        {activeTask.sampleInput && (
+                          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">Sample Input</span>
+                              <button
+                                onClick={() => {
+                                  setStdin(activeTask.sampleInput);
+                                  alert("Copied sample input to stdin!");
+                                }}
+                                className="text-[10px] text-cyan-400 hover:underline"
+                              >
+                                Use as Stdin
+                              </button>
+                            </div>
+                            <pre className="text-emerald-400 font-mono text-xs bg-black/40 p-2 rounded">
+                              {activeTask.sampleInput}
+                            </pre>
+                          </div>
+                        )}
+
+                        {activeTask.sampleOutput && (
+                          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-1">
+                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">Sample Expected Output</span>
+                            <pre className="text-cyan-300 font-mono text-xs bg-black/40 p-2 rounded">
+                              {activeTask.sampleOutput}
+                            </pre>
+                          </div>
+                        )}
+
+                        <button
+                          onClick={handleOpenObservationModal}
+                          className="w-full py-2 bg-gradient-to-r from-violet-600 to-indigo-600 text-white font-bold rounded-xl shadow-lg hover:from-violet-500 transition-all cursor-pointer flex items-center justify-center gap-2"
+                        >
+                          <FileCheck className="w-4 h-4" />
+                          <span>Open Digital Observation Form</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="text-center py-8 text-zinc-500 space-y-2">
+                        <BookOpen className="w-8 h-8 mx-auto opacity-30" />
+                        <p className="font-semibold text-zinc-400">Institutional Free Workspace</p>
+                        <p className="text-[11px]">No specific academic task is currently active. You can write and execute code in any language.</p>
+                      </div>
+                    )
+                  ) : rightPanelTab === "ai" ? (
+                    <div className="flex flex-col h-full space-y-2">
+                      <div className="p-2.5 bg-violet-500/10 border border-violet-500/20 rounded-xl flex items-center gap-2">
+                        <Bot className="w-4 h-4 text-violet-400 shrink-0" />
+                        <span className="text-[11px] text-violet-200">Socratic AI Assistant: ask questions to get conceptual hints without direct spoiler code.</span>
+                      </div>
+                      <div className="space-y-2 flex-1 overflow-y-auto">
+                        {aiSidebarMessages.map(msg => (
+                          <div key={msg.id} className={`p-3 rounded-xl ${msg.sender === 'user' ? 'bg-violet-600/20 text-white ml-4' : 'bg-zinc-950 border border-zinc-800 text-zinc-200 mr-2'}`}>
+                            <p className="text-xs leading-relaxed">{msg.text}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <form onSubmit={(e) => { e.preventDefault(); handleAskAiSidebar(); }} className="flex items-center gap-1.5 pt-2 border-t border-zinc-800">
+                        <input
+                          type="text"
+                          value={aiSidebarInput}
+                          onChange={(e) => setAiSidebarInput(e.target.value)}
+                          placeholder="Ask AI Professor..."
+                          className="flex-1 px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-white focus:outline-none focus:border-violet-500"
+                        />
+                        <button type="submit" disabled={!aiSidebarInput.trim()} className="p-2 bg-violet-600 text-white rounded-lg">
+                          <Send className="w-3 h-3" />
+                        </button>
+                      </form>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="text-xs font-bold text-zinc-300 uppercase tracking-wider">System & Compiler Matrix</div>
+                      <div className="space-y-2">
+                        {compilerServers.map(srv => (
+                          <div key={srv.id} className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
+                            <div>
+                              <div className="font-bold text-white">{srv.name}</div>
+                              <div className="text-[10px] text-zinc-500">{srv.desc}</div>
+                            </div>
+                            <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">{srv.ping}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* RIGHT SIDE DOCK (WHEN TERMINAL DOCK IS RIGHT) */}
+          {terminalDock === 'right' && !isOutputCollapsed && (
+            <>
+              {/* DRAGGABLE RESIZER 2 */}
+              <div
+                onMouseDown={startResizingOutput}
+                onTouchStart={startResizingOutput}
+                onDoubleClick={() => {
+                  setOutputWidth(420);
+                  try { localStorage.setItem('bvcec-codespace-output-width', '420'); } catch (e) {}
+                  setTimeout(() => editorRef.current?.layout(), 50);
+                }}
+                className={`hidden md:flex items-center justify-center w-1.5 hover:w-2 transition-all cursor-col-resize select-none relative z-10 group shrink-0 ${
+                  activeResizer === 'output'
+                    ? 'bg-violet-600 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
+                    : 'bg-[#0f111a] hover:bg-violet-600/70 border-x border-zinc-800/90'
+                }`}
+                title="Drag to resize Output slide (Double-click to reset to 420px)"
+              >
+                <div className="w-0.5 h-6 rounded-full bg-zinc-600 group-hover:bg-white group-hover:h-10 transition-all" />
+              </div>
+
+              {/* RIGHT SIDE PRO OUTPUT SLIDE */}
+              <div 
+                style={{ width: `${outputWidth}px` }}
+                className="w-full md:w-auto bg-[#0c0d14] border-t md:border-t-0 md:border-l border-zinc-800/90 flex flex-col shrink-0 min-w-[240px] max-w-[850px]"
+              >
+                {/* Titlebar */}
+                <div className="h-9 bg-[#0A0C13] border-b border-white/[0.08] px-2.5 flex items-center justify-between shrink-0 select-none">
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setRightPanelTab("output")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "output"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>CONSOLE</span>
+                    </button>
+                    <button
+                      onClick={() => setRightPanelTab("stdin")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "stdin"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Input</span>
+                    </button>
+                    <button
+                      onClick={() => setRightPanelTab("problem")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "problem"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-violet-400" />
+                      <span>Problem</span>
+                    </button>
+                    <button
+                      onClick={() => setRightPanelTab("ai")}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        rightPanelTab === "ai"
+                          ? "bg-violet-600/25 text-violet-300 border border-violet-500/35"
+                          : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <GraduationCap className="w-3.5 h-3.5 text-violet-400" />
+                      <span>AI Mentor</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1 text-zinc-400">
+                    <button
+                      onClick={() => {
+                        setIsOutputCollapsed(true);
+                        setTimeout(() => editorRef.current?.layout(), 50);
+                      }}
+                      className="p-1 hover:text-white rounded hover:bg-zinc-800"
+                      title="Collapse"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Body for Right Slide */}
+                {rightPanelTab === "output" ? (
+                  <div className="flex-1 flex flex-col min-h-0 bg-[#07080C]">
+                    <div className="flex-1 p-3.5 font-mono text-xs overflow-y-auto bg-[#07080C]">
+                      {isRunning ? (
+                        <div className="flex flex-col items-center justify-center h-full gap-3 text-zinc-400">
+                          <div className="w-8 h-8 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin" />
+                          <p className="text-xs">Executing code...</p>
+                        </div>
+                      ) : interactiveState.active ? (
+                        <div className="space-y-1 text-xs font-mono">
+                          {interactiveState.prompts.slice(0, interactiveState.currentPromptIndex).map((p, idx) => (
+                            <div key={idx}>
+                              <span className="text-zinc-300">{p}</span>
+                              <span className="text-cyan-300 font-bold ml-1">{interactiveState.answers[idx]}</span>
+                            </div>
+                          ))}
+                          <div className="flex items-center mt-1">
+                            <span className="text-zinc-300">{interactiveState.prompts[interactiveState.currentPromptIndex]}</span>
+                            <form onSubmit={handleInteractiveInputSubmit} className="inline-flex ml-1">
+                              <input
+                                ref={inlineInputRef}
+                                type="text"
+                                autoFocus
+                                value={currentPromptInput}
+                                onChange={(e) => setCurrentPromptInput(e.target.value)}
+                                className="bg-zinc-900 text-cyan-300 font-mono text-xs outline-none border-b border-cyan-400 px-1"
+                              />
+                            </form>
+                          </div>
+                        </div>
+                      ) : output ? (
+                        <pre className="whitespace-pre-wrap font-mono select-text text-zinc-100">{output}</pre>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center h-full text-zinc-500">
+                          <Terminal className="w-8 h-8 opacity-20" />
+                          <p className="text-xs mt-2">Ready to run</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 p-3.5 bg-[#07080C] overflow-y-auto text-xs text-zinc-300">
+                    <p>Select another tab or switch back to Console.</p>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* COLLAPSED EXPAND STRIP FOR RIGHT DOCK */}
+          {terminalDock === 'right' && isOutputCollapsed && (
+            <div 
+              onClick={() => {
+                setIsOutputCollapsed(false);
+                setTimeout(() => editorRef.current?.layout(), 50);
+              }}
+              className="hidden md:flex flex-col items-center justify-between py-4 px-1.5 bg-[#0B0C12] border-l border-zinc-800/90 hover:bg-zinc-800/50 cursor-pointer transition-all w-11 shrink-0 select-none group"
+              title="Click to expand Output Panel"
+            >
+              <div className="flex flex-col items-center gap-2">
+                <div className="p-1.5 rounded-xl bg-violet-600/20 text-violet-300 border border-violet-500/30 group-hover:bg-violet-600/35 transition-all shadow-[0_0_10px_rgba(139,92,246,0.2)]">
+                  <Terminal className="w-4 h-4" />
+                </div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 [writing-mode:vertical-rl] rotate-180 group-hover:text-white transition-colors mt-2">
+                  Console Output
+                </span>
+              </div>
+              <div className="p-1 text-zinc-500 group-hover:text-white transition-colors">
+                <ChevronRight className="w-4 h-4" />
+              </div>
             </div>
-            <div className="p-1 text-zinc-500 group-hover:text-white transition-colors">
-              <ChevronRight className="w-4 h-4" />
-            </div>
-          </div>
-        )}
+          )}
+
         </div>
       </div>
 

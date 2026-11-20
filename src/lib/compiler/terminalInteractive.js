@@ -1,94 +1,81 @@
 /**
- * Interactive Terminal Console Engine for Code Space
- * Provides:
- * 1. Token-aware extraction of sequential prompts across C, C++, Python, and Java
- * 2. Reconstruction of interactive terminal sessions (interleaved prompts, user inputs, and program outputs)
+ * Interactive Terminal Stdin Extraction & Session Reconstructor
+ * BVCEC Pro Code Space Engine
+ * 
+ * Supports interactive sequential prompt handling (printf/scanf in C/C++, input() in Python, Scanner in Java)
+ * ensuring student prompts and inputs appear in the unified output console seamlessly.
  */
 
-export function extractInteractivePrompts(code, language = '') {
+export function extractInteractivePrompts(code, language) {
+  if (!code || typeof code !== 'string') return [];
   const prompts = [];
-  if (!code) return prompts;
+  const lang = (language || 'c').toLowerCase();
 
-  const lang = (language || '').toLowerCase();
-  const lines = code.split('\n');
-
-  // 1. Python Parser (input("..."))
-  if (lang.includes('py') || code.includes('def ') || (code.includes('input(') && !code.includes(';'))) {
-    const pyRegex = /input\s*\(\s*(?:(['"])(.*?)\1)?\s*\)/g;
+  if (lang === 'c' || lang === 'cpp') {
+    // Matches printf(...) followed closely by scanf/cin
+    const printfRegex = /printf\s*\(\s*["']([^"']+)["']\s*(?:,[^)]*)?\)\s*;/g;
     let match;
-    let idx = 1;
+    while ((match = printfRegex.exec(code)) !== null) {
+      const text = match[1];
+      // Only include if it looks like an input prompt (contains 'enter', 'input', 'give', or ends with ':', '?', '>')
+      if (
+        /enter|input|value|number|name|give|read/i.test(text) ||
+        text.trim().endsWith(':') ||
+        text.trim().endsWith('?') ||
+        text.trim().endsWith('>')
+      ) {
+        // Strip escaped newline characters
+        const clean = text.replace(/\\n/g, '').trimEnd();
+        if (clean) {
+          prompts.push(clean + ' ');
+        }
+      }
+    }
+
+    // Match std::cout << "..." followed by cin
+    const coutRegex = /cout\s*<<\s*["']([^"']+)["']/g;
+    while ((match = coutRegex.exec(code)) !== null) {
+      const text = match[1];
+      if (
+        /enter|input|value|number|name|give|read/i.test(text) ||
+        text.trim().endsWith(':') ||
+        text.trim().endsWith('?') ||
+        text.trim().endsWith('>')
+      ) {
+        const clean = text.replace(/\\n/g, '').trimEnd();
+        if (clean) {
+          prompts.push(clean + ' ');
+        }
+      }
+    }
+  } else if (lang === 'python') {
+    // Matches input("prompt") or input('prompt')
+    const pyRegex = /input\s*\(\s*["']([^"']+)["']\s*\)/g;
+    let match;
     while ((match = pyRegex.exec(code)) !== null) {
-      const promptText = match[2] ? match[2].replace(/\\n/g, '').trim() : `Enter input value #${idx}:`;
-      prompts.push(promptText.endsWith(':') || promptText.endsWith('?') || promptText.endsWith('>') ? `${promptText} ` : `${promptText}: `);
-      idx++;
-    }
-    if (prompts.length > 0) return prompts;
-  }
-
-  // 2. Generic Token-aware Scanner for C / C++ / Java
-  let lastPrompt = null;
-  let inputCount = 0;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line || line.startsWith('//') || line.startsWith('/*') || line.startsWith('*')) continue;
-
-    // Detect print statements that look like input prompts
-    const printMatch = line.match(/(?:printf|puts|cout\s*<<|System\.out\.print(?:ln)?)\s*(?:\(\s*)?(['"])(.*?)\1/);
-    if (printMatch && printMatch[2]) {
-      const text = printMatch[2].replace(/\\n/g, '').trim();
-      if (text) {
-        lastPrompt = text.endsWith(':') || text.endsWith('?') || text.endsWith('>') ? `${text} ` : `${text}: `;
+      const text = match[1];
+      const clean = text.replace(/\\n/g, '').trimEnd();
+      if (clean) {
+        prompts.push(clean + ' ');
       }
     }
-
-    // Detect C scanf: scanf("%d %d", &a, &b)
-    const scanfMatch = line.match(/scanf\s*\(\s*["']([^"']+)["']/);
-    if (scanfMatch) {
-      const formatStr = scanfMatch[1];
-      const specifiers = (formatStr.match(/%[0-9]*[a-zA-Z]/g) || []).filter(s => s !== '%%');
-      const count = Math.max(1, specifiers.length);
-      for (let k = 0; k < count; k++) {
-        inputCount++;
-        if (lastPrompt && k === 0) {
-          prompts.push(lastPrompt);
-          lastPrompt = null;
-        } else if (lastPrompt && k > 0) {
-          prompts.push(`Enter next value: `);
-        } else {
-          prompts.push(`Enter input value #${inputCount}: `);
+  } else if (lang === 'java') {
+    // Matches System.out.print/println("prompt") followed by scanner
+    const javaRegex = /System\.out\.print(?:ln)?\s*\(\s*["']([^"']+)["']\s*\)/g;
+    let match;
+    while ((match = javaRegex.exec(code)) !== null) {
+      const text = match[1];
+      if (
+        /enter|input|value|number|name|give|read/i.test(text) ||
+        text.trim().endsWith(':') ||
+        text.trim().endsWith('?') ||
+        text.trim().endsWith('>')
+      ) {
+        const clean = text.replace(/\\n/g, '').trimEnd();
+        if (clean) {
+          prompts.push(clean + ' ');
         }
       }
-      continue;
-    }
-
-    // Detect C++ cin: cin >> a >> b;
-    const cinMatch = line.match(/cin\s*>>/);
-    if (cinMatch) {
-      const extractions = (line.match(/>>/g) || []).length;
-      for (let k = 0; k < extractions; k++) {
-        inputCount++;
-        if (lastPrompt && k === 0) {
-          prompts.push(lastPrompt);
-          lastPrompt = null;
-        } else {
-          prompts.push(`Enter input value #${inputCount}: `);
-        }
-      }
-      continue;
-    }
-
-    // Detect Java Scanner: sc.nextInt(), sc.next(), sc.nextLine()
-    const javaScanMatch = line.match(/(?:\.nextInt|\.nextLine|\.next|\.nextDouble|\.nextFloat|\.nextLong|\.readLine)\s*\(/);
-    if (javaScanMatch) {
-      inputCount++;
-      if (lastPrompt) {
-        prompts.push(lastPrompt);
-        lastPrompt = null;
-      } else {
-        prompts.push(`Enter input value #${inputCount}: `);
-      }
-      continue;
     }
   }
 
@@ -107,16 +94,20 @@ export function reconstructTerminalSession(rawStdout, promptAnswerPairs) {
   let constructed = "";
 
   for (const pair of promptAnswerPairs) {
-    const p = pair.prompt.trim();
-    const idx = remaining.indexOf(p);
-    if (idx !== -1) {
-      const before = remaining.slice(0, idx).trim();
-      if (before) constructed += before + "\n";
-      remaining = remaining.slice(idx + p.length);
-      remaining = remaining.replace(/^[:\s]+/, '');
+    const rawP = typeof pair === 'string' ? pair : (pair.prompt || pair.cleanPrompt || '');
+    const p = rawP.trim();
+    const ans = pair.answer !== undefined ? pair.answer : '';
+    if (p) {
+      const idx = remaining.indexOf(p);
+      if (idx !== -1) {
+        const before = remaining.slice(0, idx).trim();
+        if (before) constructed += before + "\n";
+        remaining = remaining.slice(idx + p.length);
+        remaining = remaining.replace(/^[:\s]+/, '');
+      }
+      const cleanPrompt = rawP.trimEnd();
+      constructed += `${cleanPrompt} ${ans}\n`;
     }
-    const cleanPrompt = pair.prompt.trimEnd();
-    constructed += `${cleanPrompt} ${pair.answer}\n`;
   }
 
   const cleanRemaining = remaining.trim();
