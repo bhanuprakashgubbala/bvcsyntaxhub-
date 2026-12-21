@@ -84,7 +84,6 @@ import {
 import AIChatDrawer from '@/components/AIChatDrawer';
 import { analyzeCode } from '@/utils/codeAnalyzer';
 import { extractInteractivePrompts, reconstructTerminalSession } from '@/lib/compiler/terminalInteractive';
-export { extractInteractivePrompts, reconstructTerminalSession };
 
 const LANGUAGE_VERSIONS = {
   python: "3.10.15",

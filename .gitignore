@@ -44,3 +44,8 @@ next-env.d.ts
 scratch/
 *.backup*
 *.log
+
+# Local database files - never commit
+prisma/dev.db*
+prisma/*.db
+prisma/*.db-*

