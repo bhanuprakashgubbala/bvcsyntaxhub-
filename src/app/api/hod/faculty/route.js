@@ -16,14 +16,14 @@ export async function GET(req) {
       where: {
         role: 'FACULTY',
         ...(department && department !== 'ALL' ? {
-          department: { contains: department }
+          department: { contains: department, mode: 'insensitive' }
         } : {}),
         ...(search ? {
           OR: [
-            { fullName: { contains: search } },
-            { email: { contains: search } },
-            { employeeId: { contains: search } },
-            { phone: { contains: search } }
+            { fullName: { contains: search, mode: 'insensitive' } },
+            { email: { contains: search, mode: 'insensitive' } },
+            { employeeId: { contains: search, mode: 'insensitive' } },
+            { phone: { contains: search, mode: 'insensitive' } }
           ]
         } : {})
       },

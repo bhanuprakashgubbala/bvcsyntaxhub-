@@ -27,22 +27,22 @@ export async function GET(req) {
       ...(sectionId ? { sectionId } : {}),
       ...(branch && branch !== 'ALL' ? {
         OR: [
-          { department: { contains: branch } },
-          { section: { name: { contains: branch } } }
+          { department: { contains: branch, mode: 'insensitive' } },
+          { section: { name: { contains: branch, mode: 'insensitive' } } }
         ]
       } : {}),
       ...(academicYear && academicYear !== 'ALL' ? {
         OR: [
-          { batchYear: { contains: academicYear } },
+          { batchYear: { contains: academicYear, mode: 'insensitive' } },
           { section: { name: { startsWith: academicYear } } }
         ]
       } : {}),
       ...(search ? {
         OR: [
-          { rollNumber: { contains: search } },
-          { studentId: { contains: search } },
-          { fullName: { contains: search } },
-          { email: { contains: search } }
+          { rollNumber: { contains: search, mode: 'insensitive' } },
+          { studentId: { contains: search, mode: 'insensitive' } },
+          { fullName: { contains: search, mode: 'insensitive' } },
+          { email: { contains: search, mode: 'insensitive' } }
         ]
       } : {})
     };
