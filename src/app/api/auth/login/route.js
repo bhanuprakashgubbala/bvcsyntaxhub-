@@ -213,18 +213,44 @@ export async function POST(req) {
 
   } catch (error) {
     const correlationId = `auth-${Date.now().toString(36)}`;
+    const msg = String(error?.message || '');
     const safeCode = error?.code || (
-      String(error?.message || '').includes('DATABASE CONFIGURATION ERROR')
+      msg.includes('DATABASE CONFIGURATION ERROR')
         ? 'DB_CONFIG_ERROR'
         : (error?.name || 'UNKNOWN_ERROR')
     );
-    console.error(`[LOGIN ERROR ${correlationId}] code=${safeCode}`);
+
+    let reasonCategory = 'OTHER_INIT_ERROR';
+    if (msg.includes('DATABASE CONFIGURATION ERROR')) {
+      reasonCategory = 'DB_CONFIG_ERROR';
+    } else if (/could not locate the Query Engine|Query engine library.*could not be found|query_engine/i.test(msg)) {
+      reasonCategory = 'MISSING_QUERY_ENGINE';
+    } else if (/libssl|openssl/i.test(msg)) {
+      reasonCategory = 'MISSING_OPENSSL';
+    } else if (/P1000|Authentication failed/i.test(msg) || error?.errorCode === 'P1000') {
+      reasonCategory = 'AUTH_FAILED_P1000';
+    } else if (/P1001|Can't reach database server/i.test(msg) || error?.errorCode === 'P1001') {
+      reasonCategory = 'UNREACHABLE_P1001';
+    } else if (/P1002|timed out/i.test(msg) || error?.errorCode === 'P1002') {
+      reasonCategory = 'TIMEOUT_P1002';
+    } else if (/error validating datasource|invalid port|invalid url|unable to parse/i.test(msg)) {
+      reasonCategory = 'INVALID_URL_FORMAT';
+    } else if (/ssl|certificate|tls/i.test(msg)) {
+      reasonCategory = 'SSL_ERROR';
+    } else if (/pgbouncer|prepared statement/i.test(msg)) {
+      reasonCategory = 'PGBOUNCER_ERROR';
+    } else if (/too many connections|connection pool|P2024/i.test(msg)) {
+      reasonCategory = 'CONNECTION_LIMIT';
+    }
+
+    console.error(`[LOGIN ERROR ${correlationId}] code=${safeCode} category=${reasonCategory}`);
     return NextResponse.json(
       {
         success: false,
         error: 'Internal authentication server error.',
         correlationId,
-        diagnosticCode: safeCode
+        diagnosticCode: safeCode,
+        reasonCategory
       },
       { status: 500 }
     );
