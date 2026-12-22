@@ -91,6 +91,11 @@ export async function executeCode({
   } catch (primaryError) {
     console.warn(`[Execution issue on '${targetServerMeta.name}']:`, primaryError.message);
 
+    // Respect explicit autoFallback=false (e.g. CodeSpace single-provider mode)
+    if (!autoFallback) {
+      throw primaryError;
+    }
+
     // 2. Automatic cluster rescue fallback
     const fallbackCandidates = [
       SERVERS.CE_JUDGE,

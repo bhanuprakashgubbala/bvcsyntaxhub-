@@ -476,7 +476,7 @@ function CodeSpaceInner() {
       const res = await fetch('/api/compile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ language: selectedLanguage, code, stdin: stdinValue, serverId: selectedServer, autoFallback: true }),
+        body: JSON.stringify({ language: selectedLanguage, code, stdin: stdinValue, serverId: 'onlinecompiler', autoFallback: false }),
       });
       const data = await res.json();
       const stdout = data?.run?.stdout ?? data?.run?.output ?? '';
@@ -644,19 +644,11 @@ function CodeSpaceInner() {
         </aside>
 
         <section className="flex-1 min-w-0 flex flex-col bg-[#0d0d13] overflow-hidden">
-          <div className="h-9 shrink-0 grid grid-cols-2 border-b border-zinc-800 bg-[#14141d]">
-            <div className="flex items-center gap-2 px-3 border-r border-zinc-800">
-              <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0">Server</label>
-              <select value={selectedServer} onChange={(e) => setSelectedServer(e.target.value)} className="flex-1 min-w-0 bg-transparent text-[12px] text-zinc-100 focus:outline-none cursor-pointer">
-                {servers.map(s => <option key={s.id} value={s.id} className="bg-zinc-900 text-white">{s.name}</option>)}
-              </select>
-            </div>
-            <div className="flex items-center gap-2 px-3">
-              <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0">Language</label>
-              <select value={selectedLanguage} onChange={(e) => handleLanguageChange(e.target.value)} className="flex-1 min-w-0 bg-transparent text-[12px] text-zinc-100 focus:outline-none cursor-pointer">
-                {languages.map(l => <option key={l.id} value={l.id} className="bg-zinc-900 text-white">{l.name}</option>)}
-              </select>
-            </div>
+          <div className="h-9 shrink-0 flex items-center gap-2 px-3 border-b border-zinc-800 bg-[#14141d]">
+            <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0">Language</label>
+            <select value={selectedLanguage} onChange={(e) => handleLanguageChange(e.target.value)} className="bg-transparent text-[12px] text-zinc-100 focus:outline-none cursor-pointer">
+              {languages.map(l => <option key={l.id} value={l.id} className="bg-zinc-900 text-white">{l.name}</option>)}
+            </select>
           </div>
 
           <div className="flex-1 min-h-0">

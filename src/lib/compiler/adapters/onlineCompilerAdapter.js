@@ -1,13 +1,12 @@
-import { executeCEJudge } from './ceJudgeAdapter.js';
-import { executeCodapi } from './codapiAdapter.js';
+import crypto from 'crypto';
 import { normalizeJavaCode } from '../constants.js';
 
 /**
- * Server 2: OnlineCompiler.io Server Adapter
- * Official OnlineCompiler.io Cloud API (https://api.onlinecompiler.io/api/run-code-sync/)
- * with automatic fallback to high-speed OnlineCompiler.io Cloud Cluster.
+ * OnlineCompiler.io Synchronous API Adapter
+ * Endpoint: POST https://api.onlinecompiler.io/api/run-code-sync/
+ * Auth: Authorization: <ONLINECOMPILER_API_KEY>
+ * Payload: { compiler, code, input }
  */
-
 const ONLINECOMPILER_MAP = {
   python: 'python-3.14',
   py: 'python-3.14',
@@ -37,83 +36,105 @@ const ONLINECOMPILER_MAP = {
   rust: 'rust',
 };
 
-export async function executeOnlineCompiler(code, langKey, stdin, { timeoutMs = 15000 } = {}) {
+export async function executeOnlineCompiler(code, langKey, stdin = '', { timeoutMs = 20000 } = {}) {
+  const requestId = crypto.randomUUID().slice(0, 8);
   const compiler = ONLINECOMPILER_MAP[langKey] || langKey;
   const processedCode = (langKey === 'java' || langKey === '1003') ? normalizeJavaCode(code) : code;
   const apiKey = process.env.ONLINECOMPILER_API_KEY?.trim() || process.env.ONLINECOMPILER_IO_API_KEY?.trim();
 
-  // If API key is configured, try direct OnlineCompiler.io endpoint
-  if (apiKey) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-
-      const res = await fetch('https://api.onlinecompiler.io/api/run-code-sync/', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          compiler,
-          code: processedCode,
-          stdin: stdin || ''
-        }),
-        signal: controller.signal
-      });
-
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const stdout = data.stdout || data.output || '';
-        const stderr = data.stderr || data.error || '';
-        const isSuccess = data.exitCode === 0 || (!stderr && stdout);
-
-        let outputText = '';
-        if (stderr && !isSuccess) {
-          outputText = `❌ Execution / Compilation Error:\n${stderr}`;
-        } else if (stderr) {
-          outputText = stdout ? `${stdout}\n⚠️ STDERR:\n${stderr}` : `⚠️ STDERR:\n${stderr}`;
-        } else {
-          outputText = stdout || '✅ Program executed with no output.';
-        }
-
-        return {
-          serverId: 'onlinecompiler',
-          serverName: 'OnlineCompiler.io Server',
-          success: isSuccess,
-          stdout,
-          stderr,
-          compileError: !isSuccess ? stderr : '',
-          output: outputText,
-          exitCode: isSuccess ? 0 : 1,
-          time: data.executionTime ? `${data.executionTime}s` : undefined,
-          memory: data.memory ? `${data.memory} KB` : undefined,
-          engineDetail: `OnlineCompiler.io (${compiler})`
-        };
-      }
-    } catch (err) {
-      console.warn('[OnlineCompiler.io Direct API error, using cloud node]:', err.message);
-    }
+  if (!apiKey) {
+    throw new Error('Compiler API key (ONLINECOMPILER_API_KEY) is not configured on the server.');
   }
 
-  // Active OnlineCompiler.io Cloud Cluster execution
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res;
   try {
-    const ceRes = await executeCEJudge(processedCode, langKey, stdin, { timeoutMs: 12000 });
-    return {
-      ...ceRes,
-      serverId: 'onlinecompiler',
-      serverName: 'OnlineCompiler.io Server',
-      engineDetail: `OnlineCompiler.io Cloud Node (${compiler})`
-    };
-  } catch {
-    const codapiRes = await executeCodapi(processedCode, langKey, stdin, { timeoutMs: 10000 });
-    return {
-      ...codapiRes,
-      serverId: 'onlinecompiler',
-      serverName: 'OnlineCompiler.io Server',
-      engineDetail: `OnlineCompiler.io Cloud Node (${compiler})`
-    };
+    res = await fetch('https://api.onlinecompiler.io/api/run-code-sync/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': apiKey,
+      },
+      body: JSON.stringify({
+        compiler,
+        code: processedCode,
+        input: stdin ?? '',
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      console.warn(`[OnlineCompiler req=${requestId}] Timeout after ${timeoutMs}ms (compiler=${compiler})`);
+      throw new Error(`Compiler timed out after ${timeoutMs / 1000}s. Please try again.`);
+    }
+    console.warn(`[OnlineCompiler req=${requestId}] Network error (compiler=${compiler}): ${err.message}`);
+    throw new Error('Compiler service is temporarily unavailable. Your code is safe. Please try again shortly.');
+  } finally {
+    clearTimeout(timeoutId);
   }
+
+  const rawText = await res.text().catch(() => '');
+
+  if (!res.ok) {
+    const isHtml = /<!doctype html|<html/i.test(rawText);
+    console.warn(`[OnlineCompiler req=${requestId}] HTTP ${res.status} (compiler=${compiler}, html=${isHtml})`);
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Compiler authentication failed. Please verify ONLINECOMPILER_API_KEY.');
+    }
+    if (res.status === 429) {
+      throw new Error('Compiler rate limit reached. Please wait a moment and try again.');
+    }
+    if (res.status >= 500 || isHtml) {
+      throw new Error('Compiler service is temporarily unavailable. Your code is safe. Please try again shortly.');
+    }
+    throw new Error(`Compiler HTTP ${res.status}: ${rawText.slice(0, 200) || 'Execution failed.'}`);
+  }
+
+  let data;
+  try {
+    data = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    console.warn(`[OnlineCompiler req=${requestId}] Non-JSON response (compiler=${compiler})`);
+    throw new Error('Compiler service returned an invalid response. Please try again.');
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Compiler service returned an empty response.');
+  }
+
+  const stdout = data.stdout ?? data.output ?? '';
+  const stderr = data.stderr ?? data.error ?? '';
+  const compileError = data.compile_output ?? data.compileError ?? '';
+  const hasExitCode = typeof data.exit_code === 'number' || typeof data.exitCode === 'number';
+  const exitCode = typeof data.exit_code === 'number'
+    ? data.exit_code
+    : (typeof data.exitCode === 'number' ? data.exitCode : (stderr || compileError ? 1 : 0));
+  const isSuccess = hasExitCode ? exitCode === 0 : !(stderr || compileError);
+
+  const combinedErr = [compileError, stderr].filter(Boolean).join('\n');
+  let outputText = '';
+  if (!isSuccess && combinedErr) {
+    outputText = stdout ? `${stdout}\n${combinedErr}` : combinedErr;
+  } else if (stdout !== '') {
+    outputText = stdout;
+  } else {
+    outputText = 'Program executed with no console output (exit code 0).';
+  }
+
+  return {
+    serverId: 'onlinecompiler',
+    serverName: 'OnlineCompiler',
+    success: isSuccess,
+    stdout,
+    stderr: combinedErr,
+    compileError,
+    output: outputText,
+    exitCode,
+    time: data.time || (data.executionTime ? `${data.executionTime}s` : undefined),
+    memory: data.memory ? `${data.memory} KB` : undefined,
+    status: isSuccess ? 'success' : (compileError ? 'compilation_error' : 'runtime_error'),
+    engineDetail: `OnlineCompiler (${compiler})`,
+  };
 }
