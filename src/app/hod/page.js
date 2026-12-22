@@ -63,18 +63,18 @@ export default function HodDashboardPage() {
 
           <div className="flex flex-wrap gap-3">
             <Link
-              href="/hod/allocations"
+              href="/hod/registration"
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium text-xs md:text-sm shadow-[0_0_20px_rgba(139,92,246,0.3)] transition-all"
             >
-              <Users className="w-4 h-4" />
-              <span>Manage Allocations</span>
+              <Plus className="w-4 h-4" />
+              <span>Registration Management</span>
             </Link>
             <Link
-              href="/hod/sections"
+              href="/hod/submissions"
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800/90 hover:bg-zinc-700/90 text-zinc-200 font-medium text-xs md:text-sm border border-zinc-700 transition-all"
             >
-              <Layers className="w-4 h-4" />
-              <span>Sections & Students</span>
+              <FileCheck2 className="w-4 h-4" />
+              <span>Submissions & Records</span>
             </Link>
           </div>
         </div>

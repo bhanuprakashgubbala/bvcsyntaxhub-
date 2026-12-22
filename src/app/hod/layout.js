@@ -34,10 +34,7 @@ import { useState, useEffect } from 'react';
 
 const navItems = [
   { name: 'Department Overview', href: '/hod', icon: LayoutDashboard },
-  { name: 'Bulk Registration', href: '/hod/bulk-registration', icon: UserPlus },
-  { name: 'Faculty Allocations', href: '/hod/allocations', icon: Layers },
-  { name: 'Faculty Directory', href: '/hod/faculty', icon: Users },
-  { name: 'Sections & Students', href: '/hod/sections', icon: GraduationCap },
+  { name: 'Registration Management', href: '/hod/registration', icon: UserPlus },
   { name: 'Submissions & Records', href: '/hod/submissions', icon: FileText },
   { name: 'Customization', href: '/hod/customization', icon: Sliders },
 ];

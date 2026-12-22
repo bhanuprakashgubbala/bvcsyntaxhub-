@@ -6,19 +6,25 @@ export const dynamic = 'force-dynamic';
 export async function GET(req) {
   try {
     const allocations = await db.facultyAllocation.findMany({
+      where: { isActive: true },
       include: {
         faculty: {
-          select: { id: true, fullName: true, email: true, employeeId: true }
+          select: { id: true, fullName: true, email: true, employeeId: true, accountStatus: true }
         },
         subject: {
           select: { id: true, code: true, name: true }
+        },
+        lab: {
+          select: { id: true, code: true, name: true, isActive: true }
         },
         section: {
           select: {
             id: true,
             name: true,
             academicYear: true,
+            yearOfStudy: true,
             semester: true,
+            isActive: true,
             _count: { select: { students: true } }
           }
         }
@@ -41,7 +47,9 @@ export async function GET(req) {
 
     const sections = await db.section.findMany({
       include: {
-        _count: { select: { students: true } }
+        department: true,
+        labs: true,
+        _count: { select: { students: true, labs: true, tasks: true } }
       },
       orderBy: { name: 'asc' }
     });

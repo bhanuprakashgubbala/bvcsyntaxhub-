@@ -19,16 +19,20 @@ import {
   Sparkles,
   BarChart3,
   Check,
-  ChevronRight
+  ChevronRight,
+  Table2
 } from 'lucide-react';
+import SubmissionsGraphicalView from '@/components/hod/SubmissionsGraphicalView';
 
 export default function HodSubmissionsPage() {
   const [data, setData] = useState({ 
     stats: { totalSubmissions: 0, evaluatedCount: 0, pendingCount: 0, correctionCount: 0 }, 
     facultyStats: [], 
     sectionStats: [], 
+    subjectStats: [],
     observations: [] 
   });
+  const [viewMode, setViewMode] = useState('records'); // 'records' | 'graphical'
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -91,14 +95,38 @@ export default function HodSubmissionsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h2 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
-          <FileText className="w-6 h-6 text-violet-400" />
-          Department Digital Lab Observations & Submissions
-        </h2>
-        <p className="text-xs md:text-sm text-zinc-400 mt-1">
-          Complete academic audit trail of laboratory experiments, faculty evaluation performance, and student submissions across the Department of Computer Science & Engineering.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
+            <FileText className="w-6 h-6 text-violet-400" />
+            Department Digital Lab Observations & Submissions
+          </h2>
+          <p className="text-xs md:text-sm text-zinc-400 mt-1">
+            Complete academic audit trail of laboratory experiments, faculty evaluation performance, and student submissions across the Department of Computer Science & Engineering.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setViewMode(prev => prev === 'records' ? 'graphical' : 'records')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs md:text-sm font-bold border transition-all cursor-pointer shrink-0 ${
+            viewMode === 'graphical'
+              ? 'bg-violet-600 hover:bg-violet-500 text-white border-violet-500 shadow-[0_0_20px_rgba(139,92,246,0.35)]'
+              : 'bg-[#13131c] hover:bg-zinc-800 text-violet-300 border-violet-500/40'
+          }`}
+        >
+          {viewMode === 'graphical' ? (
+            <>
+              <Table2 className="w-4 h-4" />
+              <span>View Records Table</span>
+            </>
+          ) : (
+            <>
+              <BarChart3 className="w-4 h-4" />
+              <span>View Graphical Representation</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* KPI Stats Cards */}
@@ -134,8 +162,18 @@ export default function HodSubmissionsPage() {
         </div>
       </div>
 
+      {/* Graphical Representation & Leaderboards */}
+      {viewMode === 'graphical' && (
+        <SubmissionsGraphicalView
+          stats={data.stats}
+          facultyStats={data.facultyStats}
+          sectionStats={data.sectionStats}
+          subjectStats={data.subjectStats}
+        />
+      )}
+
       {/* Faculty Evaluation Performance Analytics */}
-      {data.facultyStats && data.facultyStats.length > 0 && (
+      {viewMode === 'records' && data.facultyStats && data.facultyStats.length > 0 && (
         <div className="rounded-xl bg-[#13131c] border border-zinc-800 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm md:text-base font-bold text-white flex items-center gap-2">
