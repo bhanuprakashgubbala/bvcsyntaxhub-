@@ -92,6 +92,7 @@ export async function POST(req) {
       where: { id: user.id },
       data: {
         password: hashedPassword,
+        mustChangePassword: false,
         workspaceData: updatedWorkspace
       }
     });

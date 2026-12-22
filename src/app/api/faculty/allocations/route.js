@@ -13,25 +13,30 @@ export async function GET(req) {
     }
 
     const allocations = await db.facultyAllocation.findMany({
-      where: { facultyId },
+      where: {
+        facultyId,
+        isActive: true,
+        section: { isActive: true },
+      },
       include: {
         subject: true,
+        lab: true,
         section: {
           include: {
-            _count: { select: { students: true } }
-          }
-        }
+            department: true,
+            _count: { select: { students: true } },
+          },
+        },
       },
-      orderBy: { section: { name: 'asc' } }
+      orderBy: { section: { name: 'asc' } },
     });
 
     return NextResponse.json({
       success: true,
-      allocations
+      allocations,
     });
   } catch (error) {
     console.error('Error fetching faculty allocations:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 }
-

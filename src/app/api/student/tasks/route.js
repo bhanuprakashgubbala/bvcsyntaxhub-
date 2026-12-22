@@ -11,15 +11,6 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const studentId = searchParams.get('studentId');
     const rollNumber = searchParams.get('rollNumber');
-    const cacheKey = `${studentId || ''}_${rollNumber || ''}`;
-
-    const nowTime = Date.now();
-    const cached = tasksCache.get(cacheKey);
-    if (cached && nowTime - cached.timestamp < CACHE_TTL_MS) {
-      return NextResponse.json(cached.data, {
-        headers: { 'Cache-Control': 'private, max-age=8, stale-while-revalidate=15' }
-      });
-    }
 
     let student = null;
     if (studentId) {
@@ -134,10 +125,8 @@ export async function GET(req) {
       tasks: formattedTasks
     };
 
-    tasksCache.set(cacheKey, { data: responseData, timestamp: nowTime });
-
     return NextResponse.json(responseData, {
-      headers: { 'Cache-Control': 'private, max-age=8, stale-while-revalidate=15' }
+      headers: { 'Cache-Control': 'no-store' }
     });
   } catch (error) {
     console.error('Error fetching student tasks:', error);

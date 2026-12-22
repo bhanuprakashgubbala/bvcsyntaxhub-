@@ -3,10 +3,12 @@
 import Sidebar from "@/components/Sidebar";
 import TopNav from "@/components/TopNav";
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 
 export default function UserLayout({ children }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const isFullScreen = pathname === '/user/codespace';
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Collapsed / Hidden by default as requested!
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export default function UserLayout({ children }) {
       {/* Full-width content layout without hardcoded margin */}
       <div className="flex flex-col min-h-screen w-full">
         <TopNav onToggleSidebar={() => setIsSidebarOpen(prev => !prev)} isSidebarOpen={isSidebarOpen} />
-        <main className="flex-1 p-4 md:p-6 w-full max-w-7xl mx-auto">
+        <main className={isFullScreen ? "flex-1 w-full p-0 m-0 max-w-none overflow-hidden" : "flex-1 p-4 md:p-6 w-full max-w-7xl mx-auto"}>
           {children}
         </main>
       </div>

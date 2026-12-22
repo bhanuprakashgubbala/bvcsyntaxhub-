@@ -1,6 +1,16 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 
+const PRESERVED_META_KEYS = [
+  'mustChangePassword',
+  'passwordStatus',
+  'accountStatus',
+  'designation',
+  'passwordChangedAt',
+  'passwordResetAt',
+  'createdAt',
+];
+
 export async function GET(req) {
   try {
     const { searchParams } = new URL(req.url);
@@ -12,7 +22,7 @@ export async function GET(req) {
 
     const user = await db.user.findUnique({
       where: { id: userId },
-      select: { workspaceData: true }
+      select: { workspaceData: true },
     });
 
     if (!user) {
@@ -21,7 +31,7 @@ export async function GET(req) {
 
     return NextResponse.json({ success: true, workspaceData: user.workspaceData });
   } catch (error) {
-    console.error("Fetch Workspace Error:", error);
+    console.error('Fetch Workspace Error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -34,14 +44,34 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
+    const existingUser = await db.user.findUnique({
+      where: { id: userId },
+      select: { workspaceData: true },
+    });
+
+    let merged = {};
+    if (existingUser?.workspaceData) {
+      try {
+        const parsedExisting = JSON.parse(existingUser.workspaceData);
+        for (const k of PRESERVED_META_KEYS) {
+          if (parsedExisting && parsedExisting[k] !== undefined) {
+            merged[k] = parsedExisting[k];
+          }
+        }
+      } catch {}
+    }
+
+    const incoming = typeof workspaceData === 'string' ? JSON.parse(workspaceData) : workspaceData;
+    const finalPayload = { ...merged, ...incoming };
+
     await db.user.update({
       where: { id: userId },
-      data: { workspaceData: JSON.stringify(workspaceData) }
+      data: { workspaceData: JSON.stringify(finalPayload) },
     });
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Save Workspace Error:", error);
+    console.error('Save Workspace Error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

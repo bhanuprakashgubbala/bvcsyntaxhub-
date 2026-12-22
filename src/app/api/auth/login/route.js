@@ -85,6 +85,18 @@ export async function POST(req) {
       );
     }
 
+    // 4b. Block deactivated accounts
+    let parsedWsForStatus = {};
+    if (user.workspaceData) {
+      try { parsedWsForStatus = JSON.parse(user.workspaceData); } catch {}
+    }
+    if (user.accountStatus === 'INACTIVE' || parsedWsForStatus.accountStatus === 'INACTIVE') {
+      return NextResponse.json(
+        { success: false, error: 'This account has been deactivated. Please contact the HOD.' },
+        { status: 403 }
+      );
+    }
+
     // 5. Enforce Strict Server-Side Role Separation
     if (requestedRole === 'STUDENT' && user.role !== 'STUDENT') {
       return NextResponse.json(

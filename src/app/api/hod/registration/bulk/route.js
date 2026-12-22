@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { db } from '@/lib/db';
-import { hashPassword, isCollegeEmail } from '@/lib/authCrypto';
+import { isCollegeEmail } from '@/lib/authCrypto';
 import {
   STANDARD_DEPARTMENTS,
   formatBranchCode,
@@ -11,6 +12,9 @@ import {
 } from '@/lib/academicStructure';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const BCRYPT_BULK_ROUNDS = 10;
 
 function isTenDigitPin(pwd) {
   return /^\d{10}$/.test(String(pwd || '').trim());
@@ -52,7 +56,7 @@ async function resolveDepartment(tx, input) {
 
 async function resolveOrCreateSubject(tx, name, departmentId) {
   const cleanName = String(name || '').trim();
-  let sub = await tx.subject.findFirst({ where: { name: cleanName } });
+  let sub = await tx.subject.findFirst({ where: { name: { equals: cleanName, mode: 'insensitive' } } });
   if (!sub) {
     const slug = cleanName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'SUB';
     const taken = await tx.subject.findUnique({ where: { code: slug } });
@@ -78,13 +82,16 @@ async function handleClassBulk(rows) {
       const capRaw = getField(row, ['Capacity', 'Student Capacity', 'Max Students']) || '60';
       const labsRaw = getField(row, ['Labs', 'Associated Labs', 'Lab Names', 'Lab']);
 
-      if (!sectionRaw) throw new Error('Section is required (e.g. A, B, C).');
-      const labNames = labsRaw
-        .split(/[,;|]/)
-        .map(s => s.trim())
-        .filter(Boolean);
+      if (!sectionRaw) {
+        results.push({ row: rowNum, key: `Row ${rowNum}`, ok: false, status: 'INVALID', message: 'Section is required (e.g. A, B, C).' });
+        continue;
+      }
+      const labNames = labsRaw.split(/[,;|]/).map(s => s.trim()).filter(Boolean);
       const uniqueLabs = Array.from(new Map(labNames.map(n => [n.toLowerCase(), n])).values());
-      if (uniqueLabs.length === 0) throw new Error('At least one lab is required (comma-separated).');
+      if (uniqueLabs.length === 0) {
+        results.push({ row: rowNum, key: sectionRaw, ok: false, status: 'INVALID', message: 'At least one lab is required (comma-separated).' });
+        continue;
+      }
 
       const capacity = Math.max(1, Math.min(500, parseInt(capRaw, 10) || 60));
       const deptCode = formatBranchCode(deptInput);
@@ -94,7 +101,10 @@ async function handleClassBulk(rows) {
       const existing = await db.section.findFirst({
         where: { name: dynamicName, academicYear, semester },
       });
-      if (existing) throw new Error(`Section "${dynamicName}" (${academicYear}, ${semester}) already exists.`);
+      if (existing) {
+        results.push({ row: rowNum, key: dynamicName, ok: false, status: 'DUPLICATE', message: `Section "${dynamicName}" (${academicYear}, ${semester}) already exists.` });
+        continue;
+      }
 
       await db.$transaction(async (tx) => {
         const dept = await resolveDepartment(tx, deptCode);
@@ -123,9 +133,9 @@ async function handleClassBulk(rows) {
         }
       });
 
-      results.push({ row: rowNum, key: dynamicName, ok: true, message: `Registered ${dynamicName} with ${uniqueLabs.length} lab(s).` });
+      results.push({ row: rowNum, key: dynamicName, ok: true, status: 'OK', message: `Registered ${dynamicName} with ${uniqueLabs.length} lab(s).` });
     } catch (err) {
-      results.push({ row: rowNum, key: getField(row, ['Section', 'Section Name']) || `Row ${rowNum}`, ok: false, message: err.message });
+      results.push({ row: rowNum, key: getField(row, ['Section', 'Section Name']) || `Row ${rowNum}`, ok: false, status: 'FAILED', message: err.message });
     }
   }
   return results;
@@ -133,6 +143,12 @@ async function handleClassBulk(rows) {
 
 async function handleFacultyBulk(rows) {
   const results = [];
+  const activeSections = await db.section.findMany({
+    where: { isActive: true },
+    include: { labs: true },
+  });
+  const sectionByName = new Map(activeSections.map(s => [s.name.toUpperCase(), s]));
+
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const rowNum = i + 2;
@@ -146,44 +162,53 @@ async function handleFacultyBulk(rows) {
       const labInput = getField(row, ['Lab', 'Lab Name', 'Assigned Lab']);
       const subjectInput = getField(row, ['Subject', 'Subject Name', 'Assigned Subject']) || labInput;
 
-      if (!empId || !fullName) throw new Error('Faculty ID and Faculty Full Name are required.');
-      if (!sectionInput || !labInput) throw new Error('Section and Lab are required.');
+      if (!empId || !fullName) {
+        results.push({ row: rowNum, key: empId || `Row ${rowNum}`, ok: false, status: 'INVALID', message: 'Faculty ID and Faculty Full Name are required.' });
+        continue;
+      }
+      if (!sectionInput || !labInput) {
+        results.push({ row: rowNum, key: empId, ok: false, status: 'INVALID', message: 'Section and Lab are required.' });
+        continue;
+      }
 
-      // Find section (match exact name like II-CSE-A or trailing letter)
-      const secMatch = await db.section.findFirst({
-        where: {
-          isActive: true,
-          OR: [
-            { name: sectionInput.toUpperCase() },
-            { name: sectionInput },
-          ],
-        },
-        include: { labs: true },
-      });
-      if (!secMatch) throw new Error(`Active section "${sectionInput}" not found. Register the class first.`);
+      const secMatch = sectionByName.get(sectionInput.toUpperCase());
+      if (!secMatch) {
+        results.push({ row: rowNum, key: empId, ok: false, status: 'INVALID', message: `Active section "${sectionInput}" not found. Register the class first.` });
+        continue;
+      }
 
       const labMatch = secMatch.labs.find(l => l.name.toLowerCase() === labInput.toLowerCase());
-      if (!labMatch) throw new Error(`Lab "${labInput}" not found in section "${secMatch.name}".`);
+      if (!labMatch) {
+        results.push({ row: rowNum, key: empId, ok: false, status: 'INVALID', message: `Lab "${labInput}" not found in section "${secMatch.name}".` });
+        continue;
+      }
 
-      // Reuse existing faculty if same Faculty ID (supports multi-allocation rows!)
       let faculty = await db.user.findFirst({ where: { employeeId: empId, role: 'FACULTY' } });
       let createdNewFaculty = false;
 
       if (!faculty) {
         if (!isTenDigitPin(password)) {
-          throw new Error('Password must be exactly 10 numeric digits for new faculty.');
+          results.push({ row: rowNum, key: empId, ok: false, status: 'INVALID', message: 'Password must be exactly 10 numeric digits for new faculty.' });
+          continue;
         }
         const safeSlug = empId.toLowerCase().replace(/[^a-z0-9._-]/g, '');
         const email = (emailInput || `${safeSlug}@bvcgroup.in`).toLowerCase();
-        if (!isCollegeEmail(email)) throw new Error(`Invalid email "${email}". Must end with @bvcgroup.in.`);
+        if (!isCollegeEmail(email)) {
+          results.push({ row: rowNum, key: empId, ok: false, status: 'INVALID', message: `Invalid email "${email}". Must end with @bvcgroup.in.` });
+          continue;
+        }
         const dupEmail = await db.user.findUnique({ where: { email } });
-        if (dupEmail) throw new Error(`Email "${email}" is already used by another account.`);
+        if (dupEmail) {
+          results.push({ row: rowNum, key: empId, ok: false, status: 'DUPLICATE', message: `Email "${email}" is already used by another account.` });
+          continue;
+        }
 
+        const hashedPassword = await bcrypt.hash(password, BCRYPT_BULK_ROUNDS);
         faculty = await db.user.create({
           data: {
             fullName,
             email,
-            password: hashPassword(password),
+            password: hashedPassword,
             role: 'FACULTY',
             employeeId: empId,
             department: `${formatBranchCode(department)} Department`,
@@ -232,6 +257,7 @@ async function handleFacultyBulk(rows) {
         row: rowNum,
         key: empId,
         ok: true,
+        status: 'OK',
         message: `${createdNewFaculty ? 'Registered faculty & allocated' : 'Added allocation to'} ${secMatch.name} → ${labMatch.name}.`,
       });
     } catch (err) {
@@ -239,6 +265,7 @@ async function handleFacultyBulk(rows) {
         row: rowNum,
         key: getField(row, ['Faculty ID', 'Employee ID']) || `Row ${rowNum}`,
         ok: false,
+        status: 'FAILED',
         message: err.message,
       });
     }
@@ -246,61 +273,119 @@ async function handleFacultyBulk(rows) {
   return results;
 }
 
-async function handleStudentBulk(rows) {
+async function handleStudentBulk(rows, rowOffset = 0) {
+  // 1. Pre-fetch active sections & existing user emails/rolls in 2 fast batch queries
+  const [activeSections, existingUsers] = await Promise.all([
+    db.section.findMany({
+      where: { isActive: true },
+      include: { department: true },
+    }),
+    db.user.findMany({
+      select: { email: true, rollNumber: true, studentId: true },
+    }),
+  ]);
+
+  const existingEmails = new Set(existingUsers.map(u => (u.email || '').toLowerCase()).filter(Boolean));
+  const existingRolls = new Set();
+  for (const u of existingUsers) {
+    if (u.rollNumber) existingRolls.add(u.rollNumber.toUpperCase());
+    if (u.studentId) existingRolls.add(u.studentId.toUpperCase());
+  }
+
+  const findSection = (sectionInput, semInput) => {
+    const target = sectionInput.trim().toUpperCase();
+    const semTarget = (semInput || '').trim().toLowerCase();
+    return activeSections.find(s =>
+      s.name.toUpperCase() === target && (!semTarget || s.semester.toLowerCase() === semTarget)
+    ) || activeSections.find(s => s.name.toUpperCase() === target) || null;
+  };
+
+  // 2. Validate every row in memory first (zero extra DB round-trips per row!)
   const results = [];
+  const toInsert = [];
+  const batchEmails = new Set();
+  const batchRolls = new Set();
+
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const rowNum = i + 2;
-    try {
-      const roll = getField(row, ['Register Number', 'Student ID', 'Roll Number', 'RegisterNumber', 'StudentID']).toUpperCase();
-      const fullName = getField(row, ['Student Full Name', 'Full Name', 'Student Name', 'Name']);
-      const password = getField(row, ['Password', 'Initial Password', 'PIN']);
-      const emailInput = getField(row, ['Email', 'College Email']);
-      const deptInput = getField(row, ['Department', 'Dept', 'Branch']);
-      const yearInput = getField(row, ['Academic Year', 'Year', 'Year of Study']);
-      const semInput = getField(row, ['Semester', 'Sem']);
-      const sectionInput = getField(row, ['Section', 'Section Name', 'Class']);
+    const rowNum = rowOffset + i + 2;
+    const roll = getField(row, ['Register Number', 'Student ID', 'Roll Number', 'RegisterNumber', 'StudentID']).toUpperCase();
+    const fullName = getField(row, ['Student Full Name', 'Full Name', 'Student Name', 'Name']);
+    const password = getField(row, ['Password', 'Initial Password', 'PIN']);
+    const emailInput = getField(row, ['Email', 'College Email']);
+    const deptInput = getField(row, ['Department', 'Dept', 'Branch']);
+    const yearInput = getField(row, ['Academic Year', 'Year', 'Year of Study']);
+    const semInput = getField(row, ['Semester', 'Sem']);
+    const sectionInput = getField(row, ['Section', 'Section Name', 'Class']);
 
-      if (!roll || !fullName) throw new Error('Register Number and Student Full Name are required.');
-      if (!isTenDigitPin(password)) throw new Error('Password must be exactly 10 numeric digits.');
-      if (!sectionInput) throw new Error('Section is required.');
+    if (!roll || !fullName) {
+      results.push({ row: rowNum, key: roll || `Row ${rowNum}`, ok: false, status: 'INVALID', message: 'Register Number and Student Full Name are required.' });
+      continue;
+    }
+    if (!isTenDigitPin(password)) {
+      results.push({ row: rowNum, key: roll, ok: false, status: 'INVALID', message: 'Password must be exactly 10 numeric digits.' });
+      continue;
+    }
+    if (!sectionInput) {
+      results.push({ row: rowNum, key: roll, ok: false, status: 'INVALID', message: 'Section is required.' });
+      continue;
+    }
 
-      const secMatch = await db.section.findFirst({
-        where: {
-          isActive: true,
-          OR: [
-            { name: sectionInput.toUpperCase() },
-            { name: sectionInput },
-          ],
-          ...(semInput ? { semester: semInput } : {}),
-        },
-        include: { department: true },
-      });
-      if (!secMatch) throw new Error(`Active section "${sectionInput}" not found. Register the class first.`);
+    const secMatch = findSection(sectionInput, semInput);
+    if (!secMatch) {
+      results.push({ row: rowNum, key: roll, ok: false, status: 'INVALID', message: `Active section "${sectionInput}" not found. Register the class first.` });
+      continue;
+    }
 
-      const email = (emailInput || `${roll.toLowerCase()}@bvcgroup.in`).toLowerCase();
-      if (!isCollegeEmail(email)) throw new Error(`Invalid email "${email}". Must end with @bvcgroup.in.`);
+    const email = (emailInput || `${roll.toLowerCase()}@bvcgroup.in`).toLowerCase();
+    if (!isCollegeEmail(email)) {
+      results.push({ row: rowNum, key: roll, ok: false, status: 'INVALID', message: `Invalid email "${email}". Must end with @bvcgroup.in.` });
+      continue;
+    }
 
-      const [dupEmail, dupRoll] = await Promise.all([
-        db.user.findUnique({ where: { email } }),
-        db.user.findFirst({ where: { OR: [{ rollNumber: roll }, { studentId: roll }] } }),
-      ]);
-      if (dupRoll) throw new Error(`Register number "${roll}" is already registered.`);
-      if (dupEmail) throw new Error(`Email "${email}" is already registered.`);
+    if (existingRolls.has(roll) || batchRolls.has(roll)) {
+      results.push({ row: rowNum, key: roll, ok: false, status: 'DUPLICATE', message: `Register number "${roll}" is already registered.` });
+      continue;
+    }
+    if (existingEmails.has(email) || batchEmails.has(email)) {
+      results.push({ row: rowNum, key: roll, ok: false, status: 'DUPLICATE', message: `Email "${email}" is already registered.` });
+      continue;
+    }
 
-      const deptCode = secMatch.department?.code || formatBranchCode(deptInput || 'CSE');
+    batchRolls.add(roll);
+    batchEmails.add(email);
 
-      await db.user.create({
+    const deptCode = secMatch.department?.code || formatBranchCode(deptInput || 'CSE');
+    toInsert.push({
+      rowNum,
+      roll,
+      fullName,
+      email,
+      password,
+      sectionId: secMatch.id,
+      sectionName: secMatch.name,
+      department: `${deptCode} Department`,
+      batchYear: yearInput || secMatch.academicYear,
+    });
+  }
+
+  // 3. Hash passwords asynchronously in small parallel chunks & bulk insert
+  const HASH_CHUNK = 10;
+  for (let start = 0; start < toInsert.length; start += HASH_CHUNK) {
+    const chunk = toInsert.slice(start, start + HASH_CHUNK);
+    const prepared = await Promise.all(
+      chunk.map(async (item) => ({
+        item,
         data: {
-          fullName,
-          email,
-          password: hashPassword(password),
-          rollNumber: roll,
-          studentId: roll,
+          fullName: item.fullName,
+          email: item.email,
+          password: await bcrypt.hash(item.password, BCRYPT_BULK_ROUNDS),
+          rollNumber: item.roll,
+          studentId: item.roll,
           role: 'STUDENT',
-          sectionId: secMatch.id,
-          department: `${deptCode} Department`,
-          batchYear: yearInput || secMatch.academicYear,
+          sectionId: item.sectionId,
+          department: item.department,
+          batchYear: item.batchYear,
           college: 'BVCEC',
           organization: 'Bonam Venkatachalam Engineering College',
           accountStatus: 'ACTIVE',
@@ -313,25 +398,61 @@ async function handleStudentBulk(rows) {
             createdAt: new Date().toISOString(),
           }),
         },
-      });
+      }))
+    );
 
-      results.push({ row: rowNum, key: roll, ok: true, message: `Registered ${fullName} into ${secMatch.name}.` });
-    } catch (err) {
-      results.push({
-        row: rowNum,
-        key: getField(row, ['Register Number', 'Student ID', 'Roll Number']) || `Row ${rowNum}`,
-        ok: false,
-        message: err.message,
+    try {
+      await db.user.createMany({
+        data: prepared.map(p => p.data),
+        skipDuplicates: true,
       });
+      for (const p of prepared) {
+        results.push({
+          row: p.item.rowNum,
+          key: p.item.roll,
+          ok: true,
+          status: 'OK',
+          message: `Registered ${p.item.fullName} into ${p.item.sectionName}.`,
+        });
+      }
+    } catch (batchErr) {
+      // Fallback per-row within this small chunk to report exact failing row(s)
+      for (const p of prepared) {
+        try {
+          await db.user.create({ data: p.data });
+          results.push({
+            row: p.item.rowNum,
+            key: p.item.roll,
+            ok: true,
+            status: 'OK',
+            message: `Registered ${p.item.fullName} into ${p.item.sectionName}.`,
+          });
+        } catch (rowErr) {
+          results.push({
+            row: p.item.rowNum,
+            key: p.item.roll,
+            ok: false,
+            status: rowErr.code === 'P2002' ? 'DUPLICATE' : 'FAILED',
+            message: rowErr.code === 'P2002'
+              ? `Duplicate register number or email for "${p.item.roll}".`
+              : rowErr.message,
+          });
+        }
+      }
     }
   }
-  return results;
+
+  return results.sort((a, b) => a.row - b.row);
 }
 
 export async function POST(req) {
   try {
-    const body = await req.json();
-    const { type, rows } = body;
+    const body = await req.json().catch(() => null);
+    if (!body) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+
+    const { type, rows, rowOffset = 0 } = body;
 
     if (!Array.isArray(rows) || rows.length === 0) {
       return NextResponse.json({ success: false, error: 'No rows found in uploaded file.' }, { status: 400 });
@@ -347,30 +468,35 @@ export async function POST(req) {
     } else if (type === 'faculty') {
       results = await handleFacultyBulk(rows);
     } else if (type === 'student') {
-      results = await handleStudentBulk(rows);
+      results = await handleStudentBulk(rows, Number(rowOffset) || 0);
     } else {
       return NextResponse.json({ success: false, error: 'Invalid bulk upload type.' }, { status: 400 });
     }
 
     const succeeded = results.filter(r => r.ok).length;
-    const failed = results.filter(r => !r.ok).length;
+    const duplicates = results.filter(r => !r.ok && r.status === 'DUPLICATE').length;
+    const invalid = results.filter(r => !r.ok && r.status === 'INVALID').length;
+    const failed = results.filter(r => !r.ok && r.status === 'FAILED').length;
 
     await db.auditLog.create({
       data: {
         role: 'HOD',
         action: `BULK_${String(type).toUpperCase()}_IMPORT`,
-        details: `Bulk ${type} import completed: ${succeeded} succeeded, ${failed} failed out of ${rows.length} row(s).`,
+        details: `Bulk ${type} import: ${succeeded} succeeded, ${duplicates} duplicate, ${invalid} invalid, ${failed} failed out of ${rows.length} row(s).`,
       },
     }).catch(() => null);
 
     return NextResponse.json({
       success: true,
-      summary: { total: rows.length, succeeded, failed },
+      summary: { total: rows.length, succeeded, duplicates, invalid, failed },
       results,
-      message: `Bulk import complete: ${succeeded} succeeded, ${failed} failed.`,
+      message: `Bulk import complete: ${succeeded} registered, ${duplicates} duplicate, ${invalid} invalid, ${failed} failed.`,
     });
   } catch (error) {
     console.error('Bulk import error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error.message || 'Internal server error during bulk import.' },
+      { status: 500 }
+    );
   }
 }

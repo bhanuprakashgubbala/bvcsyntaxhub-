@@ -90,25 +90,56 @@ export default function BulkUploadPanel({ type, onImported }) {
   };
 
   const handleImport = async () => {
-    if (!parsedRows.length) return;
+    if (!parsedRows.length || importing) return;
     setImporting(true);
     setError(null);
     setReport(null);
+
+    const CHUNK_SIZE = 20;
+    const allResults = [];
+    const totals = { total: 0, succeeded: 0, duplicates: 0, invalid: 0, failed: 0 };
+
     try {
-      const res = await fetch('/api/hod/registration/bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, rows: parsedRows }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setError(data.error || 'Bulk import failed.');
-        return;
+      for (let start = 0; start < parsedRows.length; start += CHUNK_SIZE) {
+        const chunk = parsedRows.slice(start, start + CHUNK_SIZE);
+        const res = await fetch('/api/hod/registration/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type, rows: chunk, rowOffset: start }),
+        });
+
+        const rawText = await res.text();
+        let data = null;
+        try {
+          data = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          setError(`Server returned HTTP ${res.status} (non-JSON response). Please check server logs or try a smaller batch.`);
+          return;
+        }
+
+        if (!res.ok || !data?.success) {
+          setError(data?.error || `Bulk import failed (HTTP ${res.status}).`);
+          return;
+        }
+
+        const s = data.summary || {};
+        totals.total += s.total || chunk.length;
+        totals.succeeded += s.succeeded || 0;
+        totals.duplicates += s.duplicates || 0;
+        totals.invalid += s.invalid || 0;
+        totals.failed += s.failed || 0;
+        if (Array.isArray(data.results)) allResults.push(...data.results);
       }
-      setReport(data);
+
+      setReport({
+        success: true,
+        summary: totals,
+        results: allResults,
+        message: `Bulk import complete: ${totals.succeeded} registered, ${totals.duplicates} duplicate, ${totals.invalid} invalid, ${totals.failed} failed.`,
+      });
       if (onImported) onImported();
-    } catch {
-      setError('Network error during bulk import.');
+    } catch (err) {
+      setError(`Bulk import request failed: ${err?.message || 'Connection interrupted.'}`);
     } finally {
       setImporting(false);
     }
@@ -242,9 +273,11 @@ export default function BulkUploadPanel({ type, onImported }) {
               <CheckCircle2 className="w-5 h-5 text-emerald-400" />
               <span>{report.message}</span>
             </div>
-            <div className="flex items-center gap-3 text-xs font-mono">
-              <span className="text-emerald-300">Succeeded: {report.summary.succeeded}</span>
-              <span className="text-rose-300">Failed: {report.summary.failed}</span>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+              <span className="text-emerald-300">Registered: {report.summary.succeeded}</span>
+              <span className="text-amber-300">Duplicate: {report.summary.duplicates || 0}</span>
+              <span className="text-orange-300">Invalid: {report.summary.invalid || 0}</span>
+              <span className="text-rose-300">Failed: {report.summary.failed || 0}</span>
             </div>
           </div>
 
