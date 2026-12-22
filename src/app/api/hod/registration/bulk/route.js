@@ -131,7 +131,7 @@ async function handleClassBulk(rows) {
           });
           await resolveOrCreateSubject(tx, lName, dept.id).catch(() => null);
         }
-      });
+      }, { maxWait: 10000, timeout: 30000 });
 
       results.push({ row: rowNum, key: dynamicName, ok: true, status: 'OK', message: `Registered ${dynamicName} with ${uniqueLabs.length} lab(s).` });
     } catch (err) {
@@ -251,7 +251,7 @@ async function handleFacultyBulk(rows) {
             },
           });
         }
-      });
+      }, { maxWait: 10000, timeout: 30000 });
 
       results.push({
         row: rowNum,

@@ -279,7 +279,7 @@ export async function POST(req) {
       }).catch(() => null);
 
       return created;
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     return NextResponse.json({
       success: true,
@@ -491,7 +491,7 @@ export async function DELETE(req) {
       await tx.digitalObservation.deleteMany({ where: { studentId: id } });
       await tx.submission.deleteMany({ where: { userId: id } });
       await tx.user.delete({ where: { id } });
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     await db.auditLog.create({
       data: {

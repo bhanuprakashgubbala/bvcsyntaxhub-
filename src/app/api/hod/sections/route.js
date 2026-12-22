@@ -202,7 +202,7 @@ export async function POST(req) {
           }).catch(() => null);
         }
         return lab;
-      });
+      }, { maxWait: 10000, timeout: 30000 });
 
       return NextResponse.json({ success: true, lab: created, message: `Lab "${labName}" added to ${targetSec.name}.` });
     }
@@ -349,7 +349,7 @@ export async function POST(req) {
       }).catch(() => null);
 
       return { section: { ...createdSection, department: dept, labs: createdLabs }, labs: createdLabs };
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     return NextResponse.json({
       success: true,
@@ -467,7 +467,7 @@ export async function PUT(req) {
         },
         include: { department: true, labs: true },
       });
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     return NextResponse.json({ success: true, section: updated, message: `Section ${updated.name} updated.` });
   } catch (error) {

@@ -329,17 +329,17 @@ export async function POST(req) {
         createdAllocations.push(createdAlloc);
       }
 
-      await tx.auditLog.create({
-        data: {
-          userId: faculty.id,
-          role: 'HOD',
-          action: 'FACULTY_REGISTERED',
-          details: `Registered faculty ${faculty.fullName} (${faculty.employeeId}) with ${createdAllocations.length} allocation(s).`,
-        },
-      }).catch(() => null);
-
       return { faculty, allocations: createdAllocations };
-    });
+    }, { maxWait: 10000, timeout: 30000 });
+
+    await db.auditLog.create({
+      data: {
+        userId: result.faculty.id,
+        role: 'HOD',
+        action: 'FACULTY_REGISTERED',
+        details: `Registered faculty ${result.faculty.fullName} (${result.faculty.employeeId}) with ${result.allocations.length} allocation(s).`,
+      },
+    }).catch(() => null);
 
     return NextResponse.json({
       success: true,
@@ -533,7 +533,7 @@ export async function PUT(req) {
       });
 
       return { ...u, allocations: freshAllocs };
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     return NextResponse.json({
       success: true,
@@ -561,7 +561,7 @@ export async function DELETE(req) {
       await tx.facultyAllocation.deleteMany({ where: { facultyId: id } });
       await tx.task.deleteMany({ where: { facultyId: id } });
       await tx.user.delete({ where: { id } });
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     await db.auditLog.create({
       data: {
