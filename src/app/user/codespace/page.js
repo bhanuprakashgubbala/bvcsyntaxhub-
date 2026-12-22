@@ -21,7 +21,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Eraser,
-  CornerDownLeft,
+  Save,
+  Check,
 } from 'lucide-react';
 import { extractInteractivePrompts, reconstructTerminalSession } from '@/lib/compiler/terminalInteractive';
 
@@ -154,22 +155,22 @@ function CodeSpaceInner() {
 
   const [creatingType, setCreatingType] = useState(null);
   const [newItemName, setNewItemName] = useState('');
+  const [explorerError, setExplorerError] = useState(null);
+  const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'error'
   const [renamingId, setRenamingId] = useState(null);
   const [renameValue, setRenameValue] = useState('');
 
   const [taskInfo, setTaskInfo] = useState(null);
   const [isInfoOpen, setIsInfoOpen] = useState(false);
 
+  const [stdinText, setStdinText] = useState('');
   const [terminalLines, setTerminalLines] = useState([]);
-  const [awaitingPrompts, setAwaitingPrompts] = useState(null);
-  const [interactiveValue, setInteractiveValue] = useState('');
   const [execState, setExecState] = useState(null);
   const [obsSavedMsg, setObsSavedMsg] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
   const [lastExecMeta, setLastExecMeta] = useState(null);
 
   const saveTimerRef = useRef(null);
-  const terminalInputRef = useRef(null);
   const terminalEndRef = useRef(null);
   const activeFile = findFileById(fileSystem, activeFileId);
   const code = activeFile?.code ?? '';
@@ -269,24 +270,46 @@ function CodeSpaceInner() {
   }, [taskId]);
 
   useEffect(() => {
-    if (awaitingPrompts) setTimeout(() => terminalInputRef.current?.focus(), 30);
     terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [terminalLines, awaitingPrompts]);
+  }, [terminalLines]);
 
-  const persistWorkspace = (nextTree, nextActiveId) => {
+  const flushSaveNow = async (nextTree, nextActiveId) => {
     const userId = typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-id') : null;
     const localKey = `codex-simple-ws-${userId || 'guest'}`;
     const payload = { fileSystem: nextTree, activeFileId: nextActiveId };
     try { localStorage.setItem(localKey, JSON.stringify(payload)); } catch {}
+    if (!userId) {
+      setSaveStatus('saved');
+      return;
+    }
+    setSaveStatus('saving');
+    try {
+      const res = await fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, workspaceData: payload }),
+      });
+      setSaveStatus(res.ok ? 'saved' : 'error');
+    } catch {
+      setSaveStatus('error');
+    }
+  };
+
+  const persistWorkspace = (nextTree, nextActiveId, immediate = false) => {
+    const userId = typeof window !== 'undefined' ? localStorage.getItem('bvcec-user-id') : null;
+    const localKey = `codex-simple-ws-${userId || 'guest'}`;
+    const payload = { fileSystem: nextTree, activeFileId: nextActiveId };
+    try { localStorage.setItem(localKey, JSON.stringify(payload)); } catch {}
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (immediate) {
+      flushSaveNow(nextTree, nextActiveId);
+      return;
+    }
     if (userId) {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      setSaveStatus('saving');
       saveTimerRef.current = setTimeout(() => {
-        fetch('/api/workspace', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, workspaceData: payload }),
-        }).catch(() => {});
-      }, 600);
+        flushSaveNow(nextTree, nextActiveId);
+      }, 500);
     }
   };
 
@@ -332,14 +355,38 @@ function CodeSpaceInner() {
 
   const handleCreateItem = (e) => {
     e.preventDefault();
+    setExplorerError(null);
     const clean = newItemName.trim();
-    if (!clean) return;
+    if (!clean) {
+      setExplorerError('Name cannot be empty.');
+      return;
+    }
+    if (/[\\/:*?"<>|]/.test(clean)) {
+      setExplorerError('Invalid characters in name.');
+      return;
+    }
+    const findFolderChildren = (nodes, folderId) => {
+      if (!folderId) return nodes;
+      for (const n of nodes) {
+        if (n.type === 'folder' && n.id === folderId) return n.children || [];
+        if (n.type === 'folder' && n.children) {
+          const found = findFolderChildren(n.children, folderId);
+          if (found) return found;
+        }
+      }
+      return nodes;
+    };
+    const siblings = findFolderChildren(fileSystem, selectedFolderId);
+    if (siblings.some(s => s.name.toLowerCase() === clean.toLowerCase())) {
+      setExplorerError(`"${clean}" already exists here.`);
+      return;
+    }
     const id = `${creatingType}-${Date.now()}`;
     if (creatingType === 'folder') {
       const next = addNodeToFolder(fileSystem, selectedFolderId, { id, name: clean, type: 'folder', isOpen: true, children: [] });
       setFileSystem(next);
       setSelectedFolderId(id);
-      persistWorkspace(next, activeFileId);
+      persistWorkspace(next, activeFileId, true);
     } else {
       const lang = inferLanguageFromFile(clean) || selectedLanguage;
       const starter = languages.find(l => l.id === lang)?.starter || '';
@@ -347,7 +394,7 @@ function CodeSpaceInner() {
       setFileSystem(next);
       setActiveFileId(id);
       setSelectedLanguage(lang);
-      persistWorkspace(next, id);
+      persistWorkspace(next, id, true);
     }
     setNewItemName('');
     setCreatingType(null);
@@ -468,36 +515,11 @@ function CodeSpaceInner() {
       setTerminalLines([{ type: 'errHeader', text: 'Error Occurred' }, { type: 'err', text: 'Editor is empty. Please write your program before executing.' }]);
       return;
     }
-    setAwaitingPrompts(null);
-    setInteractiveValue('');
+    setTerminalLines([]);
     setExecState(null);
     setObsSavedMsg(null);
     setLastExecMeta(null);
-
-    const prompts = detectInputPrompts(code, selectedLanguage);
-    if (prompts.length > 0) {
-      setTerminalLines([]);
-      setAwaitingPrompts({ prompts, index: 0, pairs: [] });
-      return;
-    }
-    setTerminalLines([]);
-    await executeWithStdin('', []);
-  };
-
-  const handleSubmitInteractiveInput = async (e) => {
-    e.preventDefault();
-    if (!awaitingPrompts) return;
-    const currentPrompt = awaitingPrompts.prompts[awaitingPrompts.index];
-    const answer = interactiveValue;
-    const nextPairs = [...awaitingPrompts.pairs, { prompt: currentPrompt, answer }];
-    setInteractiveValue('');
-    setTerminalLines(prev => [...prev, { type: 'prompt', prompt: currentPrompt, answer }]);
-    if (awaitingPrompts.index + 1 < awaitingPrompts.prompts.length) {
-      setAwaitingPrompts({ prompts: awaitingPrompts.prompts, index: awaitingPrompts.index + 1, pairs: nextPairs });
-    } else {
-      setAwaitingPrompts(null);
-      await executeWithStdin(nextPairs.map(p => p.answer).join('\n'), nextPairs);
-    }
+    await executeWithStdin(stdinText, []);
   };
 
   const renderTree = (nodes, depth = 0) =>
@@ -581,7 +603,18 @@ function CodeSpaceInner() {
             <Info className="w-3 h-3" />
           </button>
         </div>
-        <span className="text-[11px] font-mono text-zinc-500 truncate max-w-[200px]">{activeFile?.name || 'No file selected'}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => flushSaveNow(fileSystem, activeFileId)}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-semibold text-zinc-200 cursor-pointer"
+            title="Save workspace to database"
+          >
+            <Save className="w-3 h-3 text-emerald-400" />
+            {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'error' ? 'Save failed' : 'Save'}
+          </button>
+          <span className="text-[11px] font-mono text-zinc-500 truncate max-w-[160px]">{activeFile?.name || 'No file selected'}</span>
+        </div>
       </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -595,9 +628,13 @@ function CodeSpaceInner() {
           </div>
 
           {creatingType && (
-            <form onSubmit={handleCreateItem} className="p-2 border-b border-zinc-800 bg-zinc-950/60 flex items-center gap-1">
-              <input type="text" autoFocus value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder={creatingType === 'file' ? 'filename.py' : 'folder-name'} className="flex-1 min-w-0 bg-zinc-900 border border-violet-500/60 rounded px-2 py-1 text-[11px] text-white focus:outline-none" />
-              <button type="button" onClick={() => setCreatingType(null)} className="p-1 text-zinc-500 hover:text-white"><X className="w-3 h-3" /></button>
+            <form onSubmit={handleCreateItem} className="p-2 border-b border-zinc-800 bg-zinc-950/60 space-y-1">
+              <div className="flex items-center gap-1">
+                <input type="text" autoFocus value={newItemName} onChange={(e) => { setNewItemName(e.target.value); setExplorerError(null); }} placeholder={creatingType === 'file' ? 'filename.py' : 'folder-name'} className="flex-1 min-w-0 bg-zinc-900 border border-violet-500/60 rounded px-2 py-1 text-[11px] text-white focus:outline-none" />
+                <button type="submit" className="p-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer" title="Create"><Check className="w-3 h-3" /></button>
+                <button type="button" onClick={() => { setCreatingType(null); setExplorerError(null); }} className="p-1 text-zinc-500 hover:text-white cursor-pointer" title="Cancel"><X className="w-3 h-3" /></button>
+              </div>
+              {explorerError && <p className="text-[10px] text-rose-400">{explorerError}</p>}
             </form>
           )}
 
@@ -650,34 +687,40 @@ function CodeSpaceInner() {
             </div>
           )}
 
+          <div className="p-2.5 border-b border-zinc-800 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Input (stdin)</label>
+              <span className="text-[10px] text-zinc-500">Enter before Execute</span>
+            </div>
+            <textarea
+              rows={4}
+              value={stdinText}
+              onChange={(e) => setStdinText(e.target.value)}
+              placeholder={"Enter multiline input here, e.g.\n3\n10\n5\n8"}
+              className="w-full resize-none bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-[12px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-violet-500/60"
+            />
+          </div>
+
           <div className="flex-1 min-h-0 flex flex-col p-2.5 space-y-1.5 overflow-hidden">
             <div className="flex items-center justify-between shrink-0">
               <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Terminal / Output</span>
               <div className="flex items-center gap-2">
                 {lastExecMeta && <span className="text-[10px] font-mono text-zinc-500">exit {lastExecMeta.exitCode} • {lastExecMeta.time}</span>}
-                <button type="button" onClick={() => { setTerminalLines([]); setAwaitingPrompts(null); setInteractiveValue(''); setExecState(null); setObsSavedMsg(null); setLastExecMeta(null); }} className="text-zinc-500 hover:text-zinc-200 p-0.5 cursor-pointer" title="Clear terminal">
+                <button type="button" onClick={() => { setTerminalLines([]); setExecState(null); setObsSavedMsg(null); setLastExecMeta(null); }} className="text-zinc-500 hover:text-zinc-200 p-0.5 cursor-pointer" title="Clear terminal">
                   <Eraser className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            <div onClick={() => awaitingPrompts && terminalInputRef.current?.focus()} className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-zinc-950 border border-zinc-800 p-3 font-mono text-[12px] whitespace-pre-wrap break-words">
-              {terminalLines.length === 0 && !awaitingPrompts && !isRunning && (
-                <span className="text-zinc-600">Click Execute Program. If input is required, you will be prompted right here.</span>
+            <div className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-zinc-950 border border-zinc-800 p-3 font-mono text-[12px] whitespace-pre-wrap break-words">
+              {terminalLines.length === 0 && !isRunning && (
+                <span className="text-zinc-600">Enter any required input above and click Execute Program.</span>
               )}
               {terminalLines.map((line, idx) => {
-                if (line.type === 'prompt') return <div key={idx} className="text-zinc-300"><span>{line.prompt}</span><span className="text-amber-300 font-semibold">{line.answer}</span></div>;
                 if (line.type === 'errHeader') return <div key={idx} className="text-rose-300 font-bold mb-1">{line.text}</div>;
                 if (line.type === 'err') return <div key={idx} className="text-rose-400">{line.text}</div>;
                 return <div key={idx} className="text-emerald-300">{line.text}</div>;
               })}
-              {awaitingPrompts && (
-                <form onSubmit={handleSubmitInteractiveInput} className="flex items-center gap-1.5 mt-1">
-                  <span className="text-sky-300 shrink-0">{awaitingPrompts.prompts[awaitingPrompts.index]}</span>
-                  <input ref={terminalInputRef} type="text" value={interactiveValue} onChange={(e) => setInteractiveValue(e.target.value)} placeholder="type value & press Enter" className="flex-1 min-w-0 bg-zinc-900 border border-sky-500/50 rounded px-2 py-0.5 text-[12px] text-amber-200 font-mono focus:outline-none" />
-                  <button type="submit" className="p-1 rounded bg-sky-600 hover:bg-sky-500 text-white shrink-0 cursor-pointer" title="Submit input"><CornerDownLeft className="w-3 h-3" /></button>
-                </form>
-              )}
               {isRunning && <div className="text-zinc-500 mt-1">Executing program...</div>}
               <div ref={terminalEndRef} />
             </div>
