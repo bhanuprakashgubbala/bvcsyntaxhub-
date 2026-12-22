@@ -127,8 +127,26 @@ function deleteNodeInTree(nodes, id) {
     .map(node => (node.type === 'folder' && node.children ? { ...node, children: deleteNodeInTree(node.children, id) } : node));
 }
 
+function folderExistsInTree(nodes, folderId) {
+  if (!folderId) return false;
+  for (const node of nodes) {
+    if (node.type === 'folder' && node.id === folderId) return true;
+    if (node.type === 'folder' && node.children && folderExistsInTree(node.children, folderId)) return true;
+  }
+  return false;
+}
+
+function findFirstFolder(nodes) {
+  for (const node of nodes) {
+    if (node.type === 'folder') return node;
+  }
+  return null;
+}
+
 function addNodeToFolder(nodes, folderId, newNode) {
-  if (!folderId) return [...nodes, newNode];
+  if (!folderId || !folderExistsInTree(nodes, folderId)) {
+    return [...nodes, newNode];
+  }
   return nodes.map(node => {
     if (node.type === 'folder' && node.id === folderId) {
       return { ...node, isOpen: true, children: [...(node.children || []), newNode] };
@@ -217,6 +235,8 @@ function CodeSpaceInner() {
             const f = findFileById(parsed.fileSystem, targetId);
             if (f?.language) setSelectedLanguage(f.language);
           }
+          const firstFolder = findFirstFolder(parsed.fileSystem);
+          setSelectedFolderId(firstFolder ? firstFolder.id : null);
           return true;
         }
       } catch {}
