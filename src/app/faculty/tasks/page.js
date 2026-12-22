@@ -365,22 +365,26 @@ export default function FacultyTasksPage() {
     }
   };
 
-  const handleDeleteTask = async (id, title) => {
-    if (!confirm(`Delete task "${title}"?`)) return;
+  const handleToggleTask = async (task) => {
+    const nextState = !(task.isPublished !== false);
+    const facultyId = localStorage.getItem('bvcec-user-id') || '';
+    setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, isPublished: nextState } : t)));
     try {
-      const facultyId = localStorage.getItem('bvcec-user-id') || '';
-      const res = await fetch(`/api/faculty/tasks?id=${id}&facultyId=${facultyId}`, {
-        method: 'DELETE'
+      const res = await fetch('/api/faculty/tasks', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: task.id, isPublished: nextState, facultyId: facultyId || undefined }),
       });
       const json = await res.json();
-      if (json.success) {
-        setMessage({ type: 'success', text: 'Task deleted successfully.' });
-        loadData();
+      if (res.ok && json.success) {
+        setMessage({ type: 'success', text: json.message || `Task is now ${nextState ? 'ON (Active)' : 'OFF (Inactive)'}.` });
       } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to delete task.' });
+        setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, isPublished: !nextState } : t)));
+        setMessage({ type: 'error', text: json.error || 'Failed to update task status.' });
       }
-    } catch (err) {
-      setMessage({ type: 'error', text: 'Error deleting task.' });
+    } catch {
+      setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, isPublished: !nextState } : t)));
+      setMessage({ type: 'error', text: 'Network error while updating task status.' });
     }
   };
 
@@ -771,11 +775,21 @@ export default function FacultyTasksPage() {
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <button
-                        onClick={() => handleDeleteTask(t.id, t.title)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 text-xs font-medium transition-colors cursor-pointer"
+                        type="button"
+                        role="switch"
+                        aria-checked={t.isPublished !== false}
+                        onClick={() => handleToggleTask(t)}
+                        className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full border text-[11px] font-bold transition-all cursor-pointer ${
+                          t.isPublished !== false
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                            : 'bg-zinc-800 border-zinc-700 text-zinc-400'
+                        }`}
+                        title={t.isPublished !== false ? 'Click to turn OFF (Inactive)' : 'Click to turn ON (Active)'}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
+                        <span className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${t.isPublished !== false ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
+                          <span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${t.isPublished !== false ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
+                        </span>
+                        <span>{t.isPublished !== false ? 'ON' : 'OFF'}</span>
                       </button>
                     </td>
                   </tr>

@@ -121,6 +121,40 @@ export async function POST(req) {
   }
 }
 
+export async function PATCH(req) {
+  try {
+    const body = await req.json();
+    const { id, isPublished, facultyId } = body;
+
+    if (!id || typeof isPublished !== 'boolean') {
+      return NextResponse.json({ success: false, error: 'Task ID and boolean isPublished status are required.' }, { status: 400 });
+    }
+
+    const task = await db.task.findUnique({ where: { id } });
+    if (!task) {
+      return NextResponse.json({ success: false, error: 'Task not found' }, { status: 404 });
+    }
+    if (facultyId && task.facultyId !== facultyId) {
+      return NextResponse.json({ success: false, error: 'Unauthorized to update this task' }, { status: 403 });
+    }
+
+    const updated = await db.task.update({
+      where: { id },
+      data: { isPublished },
+      include: { subject: true, section: true },
+    });
+
+    return NextResponse.json({
+      success: true,
+      task: updated,
+      message: `Task is now ${isPublished ? 'ACTIVE (ON)' : 'INACTIVE (OFF)'}.`,
+    });
+  } catch (error) {
+    console.error('Error toggling task status:', error);
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  }
+}
+
 export async function DELETE(req) {
   try {
     const { searchParams } = new URL(req.url);

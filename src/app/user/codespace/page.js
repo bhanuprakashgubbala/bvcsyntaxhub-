@@ -84,7 +84,7 @@ const INITIAL_TREE = [
     type: 'folder',
     isOpen: true,
     children: [
-      { id: 'file-main-py', name: 'main.py', type: 'file', language: 'python', code: DEFAULT_LANGUAGES[0].starter },
+      { id: 'file-main-py', name: 'main.py', type: 'file', language: 'python', code: '' },
     ],
   },
 ];
@@ -409,8 +409,7 @@ function CodeSpaceInner() {
       persistWorkspace(next, activeFileId, true);
     } else {
       const lang = inferLanguageFromFile(clean) || selectedLanguage;
-      const starter = languages.find(l => l.id === lang)?.starter || '';
-      const next = addNodeToFolder(fileSystem, selectedFolderId, { id, name: clean, type: 'file', language: lang, code: starter });
+      const next = addNodeToFolder(fileSystem, selectedFolderId, { id, name: clean, type: 'file', language: lang, code: '' });
       setFileSystem(next);
       setActiveFileId(id);
       setSelectedLanguage(lang);

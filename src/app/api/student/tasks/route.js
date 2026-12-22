@@ -66,7 +66,9 @@ export async function GET(req) {
       const open = new Date(t.openTime);
       const close = new Date(t.closeTime);
 
-      if (now < open) {
+      if (t.isPublished === false) {
+        availability = 'INACTIVE';
+      } else if (now < open) {
         availability = 'UPCOMING';
       } else if (now > close) {
         availability = 'CLOSED';

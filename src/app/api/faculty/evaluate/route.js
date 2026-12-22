@@ -29,9 +29,30 @@ export async function POST(req) {
       return NextResponse.json({ success: false, error: 'Observation not found' }, { status: 404 });
     }
 
-    // Determine final status & marks
+    // Determine final status & strictly numeric marks (prevent string concatenation like "20" + "20" = "2020")
+    const maxMarks = Number(obs.task?.maxMarks ?? 20);
     let finalStatus = 'APPROVED';
-    let finalMarks = marksAwarded !== undefined && marksAwarded !== null ? parseFloat(marksAwarded) : (obs.aiRecommendedMarks || 0);
+    let finalMarks = 0;
+
+    if (marksBreakdown && typeof marksBreakdown === 'object' && !Array.isArray(marksBreakdown)) {
+      const sum = Object.values(marksBreakdown).reduce((acc, v) => acc + (Number(v) || 0), 0);
+      if (!Number.isFinite(sum) || sum < 0) {
+        return NextResponse.json({ success: false, error: 'Invalid marks breakdown values.' }, { status: 400 });
+      }
+      finalMarks = Number(sum.toFixed(2));
+    } else if (marksAwarded !== undefined && marksAwarded !== null && marksAwarded !== '') {
+      finalMarks = Number(marksAwarded);
+    } else {
+      finalMarks = Number(obs.aiRecommendedMarks || 0);
+    }
+
+    if (!Number.isFinite(finalMarks) || finalMarks < 0) {
+      return NextResponse.json({ success: false, error: 'Marks cannot be negative or invalid.' }, { status: 400 });
+    }
+    if (action !== 'REJECTED' && finalMarks > maxMarks) {
+      return NextResponse.json({ success: false, error: `Awarded marks (${finalMarks}) cannot exceed maximum marks (${maxMarks}).` }, { status: 400 });
+    }
+
     const finalRemarks = facultyRemarks || feedback || obs.facultyRemarks || '';
 
     if (action === 'CORRECTION_REQUIRED') {
