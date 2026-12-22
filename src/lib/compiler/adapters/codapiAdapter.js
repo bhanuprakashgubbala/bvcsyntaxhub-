@@ -30,23 +30,14 @@ const CODAPI_SANDBOX_MAP = {
   ruby: 'ruby',
 };
 
-export async function executeCodapi(code, langKey, stdin, { timeoutMs = 15000 } = {}) {
+export async function executeCodapi(code, langKey, stdin = '', { timeoutMs = 15000 } = {}) {
   const sandbox = CODAPI_SANDBOX_MAP[langKey];
   let processedCode = (langKey === 'java' || langKey === '1003') ? normalizeJavaCode(code) : code;
 
-  // Codapi's public HTTP API does not pipe standard input (stdin)
-  // If stdin is provided, route directly to CE runner which supports full interactive piped stdin
-  const hasStdin = Boolean(stdin && stdin.trim().length > 0);
   const isSpecialLang = !sandbox || langKey === 'javascript' || langKey === 'js' || langKey === '1005' || langKey === 'typescript' || langKey === 'ts' || langKey === '1009';
 
-  if (hasStdin || isSpecialLang) {
-    const ceRes = await executeCEJudge(processedCode, langKey, stdin, { timeoutMs: 12000 });
-    return {
-      ...ceRes,
-      serverId: 'codapi',
-      serverName: 'Codapi Server',
-      engineDetail: `Codapi Sandbox Engine (${langKey})`
-    };
+  if (isSpecialLang) {
+    throw new Error(`Codapi does not directly support language '${langKey}'.`);
   }
 
   const controller = new AbortController();
@@ -60,30 +51,29 @@ export async function executeCodapi(code, langKey, stdin, { timeoutMs = 15000 } 
     headers['Authorization'] = `Bearer ${token}`;
   }
 
+  const payload = {
+    sandbox,
+    command: 'run',
+    files: {
+      '': processedCode
+    },
+    ...(stdin ? { stdin } : {})
+  };
+
   let res;
   try {
     res = await fetch('https://api.codapi.org/v1/exec', {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        sandbox,
-        command: 'run',
-        files: {
-          '': processedCode
-        }
-      }),
+      body: JSON.stringify(payload),
       signal: controller.signal
     });
   } catch (netErr) {
     clearTimeout(timeoutId);
-    console.warn('[Codapi connection issue, using CE sandbox]:', netErr.message);
-    const ceRes = await executeCEJudge(processedCode, langKey, stdin, { timeoutMs: 12000 });
-    return {
-      ...ceRes,
-      serverId: 'codapi',
-      serverName: 'Codapi Server',
-      engineDetail: `Codapi Sandbox Engine (${sandbox})`
-    };
+    if (netErr.name === 'AbortError') {
+      throw new Error(`Codapi timed out after ${timeoutMs / 1000}s.`);
+    }
+    throw new Error(`Codapi connection failed: ${netErr.message}`);
   } finally {
     clearTimeout(timeoutId);
   }
