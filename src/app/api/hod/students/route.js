@@ -220,7 +220,7 @@ export async function POST(req) {
       return NextResponse.json({ success: false, error: `Section "${targetSection.name}" is inactive.` }, { status: 400 });
     }
 
-    const hashedPassword = hashPassword(rawPassword);
+    const hashedPassword = await hashPassword(rawPassword);
     const cleanStatus = accountStatus === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
     const resolvedDeptCode = targetSection.department?.code || formatBranchCode(department || 'CSE');
 
@@ -336,7 +336,7 @@ export async function PUT(req) {
         );
       }
 
-      const hashedPassword = hashPassword(tempPwd);
+      const hashedPassword = await hashPassword(tempPwd);
       delete ws.initialPassword;
       ws.mustChangePassword = true;
       ws.passwordStatus = 'RESET_REQUIRED';

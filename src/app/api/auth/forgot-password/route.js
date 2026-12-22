@@ -325,7 +325,7 @@ export async function POST(req) {
       }
 
       // Securely hash new password
-      const hashedPassword = hashPassword(newPassword);
+      const hashedPassword = await hashPassword(newPassword);
 
       await db.user.update({
         where: { id: user.id },

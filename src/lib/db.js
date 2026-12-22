@@ -52,11 +52,8 @@ function createPrismaClient() {
   });
 }
 
-// Single Prisma client instance reused across invocations
+// Single Prisma client instance reused across warm serverless invocations
 export const db = globalForPrisma.prisma ?? createPrismaClient();
-
-if (process.env.NODE_ENV !== 'production') {
-  globalForPrisma.prisma = db;
-}
+globalForPrisma.prisma = db;
 
 export default db;

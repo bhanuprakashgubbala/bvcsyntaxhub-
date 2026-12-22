@@ -77,7 +77,7 @@ export async function POST(req) {
     }
 
     // 4. Verify Credentials (supports Bcrypt, Salted SHA-256, and Legacy Passwords)
-    const isPasswordCorrect = verifyPassword(rawPassword, user.password);
+    const isPasswordCorrect = await verifyPassword(rawPassword, user.password);
     if (!isPasswordCorrect) {
       return NextResponse.json(
         { success: false, error: 'Incorrect password for this account.' },
@@ -131,7 +131,7 @@ export async function POST(req) {
     // 6. In-Flight Password Hash Upgrade to Bcrypt (12 rounds)
     if (needsPasswordUpgrade(user.password)) {
       try {
-        const upgradedHash = hashPassword(rawPassword);
+        const upgradedHash = await hashPassword(rawPassword);
         await db.user.update({
           where: { id: user.id },
           data: { password: upgradedHash }

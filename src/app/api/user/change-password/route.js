@@ -57,7 +57,7 @@ export async function POST(req) {
         );
       }
 
-      const isCurrentCorrect = verifyPassword(currentPassword, user.password);
+      const isCurrentCorrect = await verifyPassword(currentPassword, user.password);
       if (!isCurrentCorrect) {
         return NextResponse.json(
           { success: false, error: 'Current password is incorrect. Please verify and try again.' },
@@ -74,7 +74,7 @@ export async function POST(req) {
     }
 
     // Securely hash the new password
-    const hashedPassword = hashPassword(newPassword);
+    const hashedPassword = await hashPassword(newPassword);
 
     // Update workspaceData with password status and timestamp
     let ws = {};

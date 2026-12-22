@@ -36,7 +36,7 @@ const ONLINECOMPILER_MAP = {
   rust: 'rust',
 };
 
-export async function executeOnlineCompiler(code, langKey, stdin = '', { timeoutMs = 20000 } = {}) {
+export async function executeOnlineCompiler(code, langKey, stdin = '', { timeoutMs = 9500 } = {}) {
   const requestId = crypto.randomUUID().slice(0, 8);
   const compiler = ONLINECOMPILER_MAP[langKey] || langKey;
   const processedCode = (langKey === 'java' || langKey === '1003') ? normalizeJavaCode(code) : code;

@@ -62,7 +62,7 @@ export async function POST(req) {
 
     // Optional verification of current password if provided
     if (currentPassword) {
-      const match = verifyPassword(currentPassword, hod.password);
+      const match = await verifyPassword(currentPassword, hod.password);
       if (!match) {
         return NextResponse.json({ success: false, error: 'Current password is incorrect.' }, { status: 400 });
       }

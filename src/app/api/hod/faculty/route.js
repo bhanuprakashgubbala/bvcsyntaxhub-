@@ -236,7 +236,7 @@ export async function POST(req) {
     const validAllocsInput = (Array.isArray(allocations) ? allocations : [])
       .filter(a => a && a.sectionId && (a.labId || a.subjectName));
 
-    const hashedPassword = hashPassword(rawPassword);
+    const hashedPassword = await hashPassword(rawPassword);
     const cleanStatus = accountStatus === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
 
     const workspaceData = JSON.stringify({
@@ -389,7 +389,7 @@ export async function PUT(req) {
           { status: 400 }
         );
       }
-      const hashedPassword = hashPassword(tempPwd);
+      const hashedPassword = await hashPassword(tempPwd);
       delete ws.initialPassword;
       ws.mustChangePassword = true;
       ws.passwordStatus = 'RESET_REQUIRED';

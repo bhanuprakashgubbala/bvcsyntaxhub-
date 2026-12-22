@@ -460,7 +460,7 @@ export async function POST(req) {
           // Passwords MUST be hashed with bcrypt (12 rounds)
           // Accept the password provided in the upload file, or use auto-generated secure temp password
           const rawPwd = row.password || generateSecureTemporaryPassword();
-          const hashedPassword = hashPassword(rawPwd);
+          const hashedPassword = await hashPassword(rawPwd);
 
           // Workspace JSON with mustChangePassword flag, password status, and security metadata
           const workspaceData = JSON.stringify({

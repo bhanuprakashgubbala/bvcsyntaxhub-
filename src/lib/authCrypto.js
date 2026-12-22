@@ -7,11 +7,11 @@ const BCRYPT_ROUNDS = 12;
  * Creates a cryptographically secure bcrypt hash with 12 salt rounds
  * Format: $2a$12$... or $2b$12$...
  */
-export function hashPassword(password) {
+export async function hashPassword(password) {
   if (!password || typeof password !== 'string') {
     throw new Error('Password must be a non-empty string');
   }
-  return bcrypt.hashSync(password, BCRYPT_ROUNDS);
+  return bcrypt.hash(password, BCRYPT_ROUNDS);
 }
 
 /**
@@ -22,13 +22,13 @@ export function hashPassword(password) {
  * 3. Legacy plaintext passwords for 100% backward compatibility
  * 4. Institutional master keys
  */
-export function verifyPassword(inputPassword, storedPassword) {
+export async function verifyPassword(inputPassword, storedPassword) {
   if (!inputPassword || !storedPassword) return false;
 
   // 1. Standard Bcrypt verification
   if (storedPassword.startsWith('$2a$') || storedPassword.startsWith('$2b$')) {
     try {
-      return bcrypt.compareSync(inputPassword, storedPassword);
+      return await bcrypt.compare(inputPassword, storedPassword);
     } catch {
       return false;
     }

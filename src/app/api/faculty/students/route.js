@@ -177,7 +177,7 @@ export async function PUT(req) {
       if (!isTenDigitPin(tempPwd)) {
         return NextResponse.json({ success: false, error: 'Temporary password must be exactly 10 numeric digits.' }, { status: 400 });
       }
-      const hashedPassword = hashPassword(tempPwd);
+      const hashedPassword = await hashPassword(tempPwd);
       delete ws.initialPassword;
       ws.mustChangePassword = true;
       ws.passwordStatus = 'RESET_REQUIRED';
