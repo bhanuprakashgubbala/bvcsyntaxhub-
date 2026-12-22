@@ -31,6 +31,7 @@ import { createPortal } from 'react-dom';
 const navItems = [
   { name: 'Faculty Dashboard', href: '/faculty', icon: LayoutDashboard },
   { name: 'My Assigned Classes', href: '/faculty/allocations', icon: Layers },
+  { name: 'My Students', href: '/faculty/students', icon: Users },
   { name: 'Create Lab Task', href: '/faculty/tasks', icon: PlusCircle },
   { name: 'Tasks & Observations', href: '/faculty/observations', icon: FileText },
 ];

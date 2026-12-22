@@ -260,6 +260,23 @@ export default function FacultyRegistrationPanel({ onBack, onDataChanged }) {
     }
   };
 
+  const handleDeleteFaculty = async (fac) => {
+    if (!window.confirm(`Delete faculty "${fac.fullName}" (${fac.employeeId})? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`/api/hod/faculty?id=${encodeURIComponent(fac.id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setFeedback({ type: 'error', text: data.error || 'Failed to delete faculty.' });
+        return;
+      }
+      setFeedback({ type: 'success', text: data.message });
+      await loadData();
+      if (onDataChanged) onDataChanged();
+    } catch {
+      setFeedback({ type: 'error', text: 'Network error while deleting faculty.' });
+    }
+  };
+
   const handleResetPassword = async () => {
     if (resetPin && !/^\d{10}$/.test(resetPin)) {
       setFeedback({ type: 'error', text: 'Temporary password must be exactly 10 digits (or leave blank to auto-generate).' });
@@ -635,6 +652,7 @@ export default function FacultyRegistrationPanel({ onBack, onDataChanged }) {
                         <button type="button" onClick={() => setViewingFaculty(fac)} className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer" title="View"><Eye className="w-3.5 h-3.5" /></button>
                         <button type="button" onClick={() => openEditModal(fac)} className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-indigo-300 cursor-pointer" title="Edit"><Edit3 className="w-3.5 h-3.5" /></button>
                         <button type="button" onClick={() => { setResetModal(fac); setResetPin(''); setResetResult(null); }} className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-amber-300 cursor-pointer" title="Reset Password"><KeyRound className="w-3.5 h-3.5" /></button>
+                        <button type="button" onClick={() => handleDeleteFaculty(fac)} className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-rose-500/60 text-rose-400 cursor-pointer" title="Delete Faculty (HOD only)"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
                     </td>
                   </tr>

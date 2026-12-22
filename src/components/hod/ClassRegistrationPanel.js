@@ -142,6 +142,23 @@ export default function ClassRegistrationPanel({ onBack, onDataChanged }) {
     }
   };
 
+  const handleDeleteSection = async (sec) => {
+    if (!window.confirm(`Delete class "${sec.name}" (${sec.semester})? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`/api/hod/sections?id=${encodeURIComponent(sec.id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setFeedback({ type: 'error', text: data.error || 'Cannot delete section.' });
+        return;
+      }
+      setFeedback({ type: 'success', text: data.message });
+      await loadSections();
+      if (onDataChanged) onDataChanged();
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to delete section.' });
+    }
+  };
+
   const handleToggleSectionStatus = async (sec) => {
     try {
       const res = await fetch('/api/hod/sections', {
@@ -628,6 +645,14 @@ export default function ClassRegistrationPanel({ onBack, onDataChanged }) {
                           title={sec.isActive ? 'Deactivate Section' : 'Activate Section'}
                         >
                           <Power className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSection(sec)}
+                          className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-rose-500/60 text-rose-400 cursor-pointer"
+                          title="Delete Section (HOD only)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
