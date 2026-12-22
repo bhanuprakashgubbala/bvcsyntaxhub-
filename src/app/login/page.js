@@ -238,9 +238,17 @@ export default function LoginPage() {
         })
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        setError(`Server returned HTTP ${res.status} (non-JSON response). Please try again.`);
+        setIsLoading(false);
+        return;
+      }
 
-      if (res.ok && data.success && data.user) {
+      if (res.ok && data?.success && data.user) {
         if (data.requirePasswordChange) {
           setPendingUser(data.user);
           setFirstLoginNewPwd("");
@@ -254,7 +262,7 @@ export default function LoginPage() {
         setSuccessMsg(`Welcome, ${data.user.fullName}! Entering ${data.user.role} Portal...`);
         persistSessionAndRedirect(data.user);
       } else {
-        setError(data.error || "Authentication failed. Please verify your credentials.");
+        setError(data?.error || `Authentication failed (HTTP ${res.status}). Please verify your credentials.`);
         setIsLoading(false);
       }
     } catch (err) {

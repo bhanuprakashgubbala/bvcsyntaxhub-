@@ -203,9 +203,10 @@ export async function POST(req) {
         college: user.college || 'BVCEC',
         organization: user.organization || 'Bonam Venkatachalam Engineering College',
         sectionId: user.sectionId,
-        sectionName: user.section?.name || 'CSE-A',
+        sectionName: user.section?.name || 'Unassigned',
         batchYear: user.batchYear,
         totalPoints: user.totalPoints || 0,
+        sessionVersion: user.sessionVersion || 1,
         academicDetails
       }
     });
