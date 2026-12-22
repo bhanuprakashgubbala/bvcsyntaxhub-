@@ -12,15 +12,15 @@ const ONLINECOMPILER_MAP = {
   py: 'python-3.14',
   '1002': 'python-3.14',
 
-  c: 'gcc-c',
-  '1001': 'gcc-c',
+  c: 'gcc-15',
+  '1001': 'gcc-15',
 
-  cpp: 'gcc-cpp',
-  'c++': 'gcc-cpp',
-  '1004': 'gcc-cpp',
+  cpp: 'g++-15',
+  'c++': 'g++-15',
+  '1004': 'g++-15',
 
-  java: 'openjdk-java',
-  '1003': 'openjdk-java',
+  java: 'openjdk-25',
+  '1003': 'openjdk-25',
 
   javascript: 'nodejs',
   js: 'nodejs',
