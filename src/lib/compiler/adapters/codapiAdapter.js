@@ -34,6 +34,13 @@ export async function executeCodapi(code, langKey, stdin = '', { timeoutMs = 150
   const sandbox = CODAPI_SANDBOX_MAP[langKey];
   let processedCode = (langKey === 'java' || langKey === '1003') ? normalizeJavaCode(code) : code;
 
+  // Codapi's public HTTP API (/v1/exec) silently ignores `stdin`, causing EOFError in Python
+  // and uninitialized memory / segfault (exit 139) in C/C++ programs using scanf/cin.
+  // Never silently drop stdin — fail explicitly so the caller routes to a stdin-capable server (Judge0 CE).
+  if (stdin && String(stdin).length > 0) {
+    throw new Error('Codapi does not support standard input (stdin). Use Judge0 CE (CE.Judge) for programs that require input.');
+  }
+
   const isSpecialLang = !sandbox || langKey === 'javascript' || langKey === 'js' || langKey === '1005' || langKey === 'typescript' || langKey === 'ts' || langKey === '1009';
 
   if (isSpecialLang) {
@@ -56,8 +63,7 @@ export async function executeCodapi(code, langKey, stdin = '', { timeoutMs = 150
     command: 'run',
     files: {
       '': processedCode
-    },
-    ...(stdin ? { stdin } : {})
+    }
   };
 
   let res;
