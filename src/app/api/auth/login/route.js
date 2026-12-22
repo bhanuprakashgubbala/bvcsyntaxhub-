@@ -212,9 +212,20 @@ export async function POST(req) {
     });
 
   } catch (error) {
-    console.error('Authentication Error:', error);
+    const correlationId = `auth-${Date.now().toString(36)}`;
+    const safeCode = error?.code || (
+      String(error?.message || '').includes('DATABASE CONFIGURATION ERROR')
+        ? 'DB_CONFIG_ERROR'
+        : (error?.name || 'UNKNOWN_ERROR')
+    );
+    console.error(`[LOGIN ERROR ${correlationId}] code=${safeCode}`);
     return NextResponse.json(
-      { success: false, error: 'Internal authentication server error.' },
+      {
+        success: false,
+        error: 'Internal authentication server error.',
+        correlationId,
+        diagnosticCode: safeCode
+      },
       { status: 500 }
     );
   }
